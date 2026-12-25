@@ -6,3 +6,5 @@ node_modules/
 data/
 *.log
 .pytest_cache/
+.vercel
+.env*
