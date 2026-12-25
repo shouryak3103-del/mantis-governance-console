@@ -1,0 +1,403 @@
+"""MANTIS web application: public pages, authenticated workspace, streaming scan API."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import auth, store
+from .config import (
+    APP_NAME,
+    DEMO_EMAIL,
+    DEMO_PASSWORD,
+    LENSES,
+    ROOT,
+    SESSION_COOKIE,
+    SESSION_TTL,
+    SEED_DEMO,
+)
+from .council import run_council
+from .providers import llm
+from .scanners import engine, net
+
+STATIC = ROOT / "app" / "static"
+MAX_CONCURRENT_SCANS = 2
+_scan_slots = asyncio.Semaphore(MAX_CONCURRENT_SCANS)
+
+
+def _seed_demo_user() -> None:
+    """Create the demo login once. Set MANTIS_SEED_DEMO=0 for any real deployment:
+    the demo password is public, so the account must not exist on a live instance."""
+    if not SEED_DEMO or store.get_user_by_email(DEMO_EMAIL):
+        return
+    store.create_user(DEMO_EMAIL, "Demo Operator", auth.hash_password(DEMO_PASSWORD))
+    store.audit("system", "seed", target=DEMO_EMAIL, detail="Demo account created")
+    print(
+        f"warning: demo account {DEMO_EMAIL} created with the public demo password. "
+        "Set MANTIS_SEED_DEMO=0 and delete it before exposing this instance.",
+        flush=True,
+    )
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    store.init_db()
+    _seed_demo_user()
+    store.audit("system", "startup", detail=f"{APP_NAME} started")
+    yield
+    await llm.aclose()
+
+
+app = FastAPI(title=APP_NAME, version="2.0.0", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    """Practise the posture the scanner grades: nosniff, no framing, no referrer leakage.
+
+    Inline styles are used throughout the UI, so style-src allows them; scripts stay
+    self-only. HSTS is only sent over TLS, where it is meaningful.
+    """
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+        "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
+        "form-action 'self'; object-src 'none'",
+    )
+    if _is_https(request):
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    return response
+
+
+# --------------------------------------------------------------------------- models
+class SignupRequest(BaseModel):
+    email: str = Field(..., max_length=200)
+    name: str = Field("", max_length=80)
+    password: str = Field(..., max_length=200)
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(..., max_length=200)
+    password: str = Field(..., max_length=200)
+
+
+class ScanRequest(BaseModel):
+    target: str = Field(..., max_length=253)
+    company: str = Field("", max_length=120)
+    authorized: bool = False
+    depth: str = Field("full", pattern="^(full|fast)$")
+
+
+# ---------------------------------------------------------------------------- pages
+def _page(name: str) -> FileResponse:
+    return FileResponse(STATIC / name, headers={"Cache-Control": "no-store"})
+
+
+def _is_https(request: Request) -> bool:
+    proto = request.headers.get("x-forwarded-proto", request.url.scheme)
+    return proto.split(",")[0].strip() == "https"
+
+
+@app.get("/")
+async def landing(request: Request):
+    if auth.user_from_request(request):
+        return RedirectResponse("/app", status_code=302)
+    return _page("index.html")
+
+
+@app.get("/login")
+async def login_page(request: Request):
+    if auth.user_from_request(request):
+        return RedirectResponse("/app", status_code=302)
+    return _page("login.html")
+
+
+@app.get("/signup")
+async def signup_page(request: Request):
+    if auth.user_from_request(request):
+        return RedirectResponse("/app", status_code=302)
+    return _page("signup.html")
+
+
+APP_PAGES = {
+    "/app": "app/index.html",
+    "/app/scan": "app/scan.html",
+    "/app/verdict": "app/verdict.html",
+    "/app/history": "app/history.html",
+    "/app/audit": "app/audit.html",
+    "/app/settings": "app/settings.html",
+}
+
+
+@app.get("/app")
+@app.get("/app/")
+async def app_home(request: Request):
+    return _guarded(request, "app/index.html")
+
+
+@app.get("/app/{page}/")
+async def app_page_slash(page: str, request: Request):
+    """Accept the trailing-slash form instead of bouncing the user to the landing page."""
+    name = APP_PAGES.get(f"/app/{page}")
+    if not name:
+        raise HTTPException(status_code=404)
+    return _guarded(request, name)
+
+
+@app.get("/app/{page}")
+async def app_page(page: str, request: Request):
+    name = APP_PAGES.get(f"/app/{page}")
+    if not name:
+        raise HTTPException(status_code=404)
+    return _guarded(request, name)
+
+
+def _guarded(request: Request, name: str):
+    if not auth.user_from_request(request):
+        return RedirectResponse("/login", status_code=302)
+    return _page(name)
+
+
+@app.get("/404")
+async def not_found_page():
+    return FileResponse(STATIC / "404.html", status_code=404, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/tutorial")
+async def tutorial(request: Request):
+    return _page("tutorial.html")
+
+
+@app.get("/logo.svg")
+async def logo():
+    return FileResponse(STATIC / "img" / "logo.svg", media_type="image/svg+xml")
+
+
+# ------------------------------------------------------------------------------ auth
+@app.post("/api/auth/signup")
+async def signup(req: SignupRequest, request: Request, response: Response):
+    email = req.email.strip().lower()
+    if "@" not in email or "." not in email.split("@")[-1] or len(email) < 5:
+        raise HTTPException(status_code=400, detail="Enter a valid email address.")
+    problem = auth.validate_password(req.password)
+    if problem:
+        raise HTTPException(status_code=400, detail=problem)
+    if store.get_user_by_email(email):
+        raise HTTPException(status_code=409, detail="An account with that email already exists.")
+    user = store.create_user(email, req.name or email.split("@")[0], auth.hash_password(req.password))
+    store.audit(user["email"], "account_created", target=email)
+    _set_session(response, auth.create_token(user), request)
+    return {"user": _public_user(user)}
+
+
+@app.post("/api/auth/login")
+async def login(req: LoginRequest, request: Request, response: Response):
+    ip = request.client.host if request.client else "unknown"
+    if auth.throttled(ip):
+        raise HTTPException(status_code=429, detail="Too many attempts. Wait a few minutes and try again.")
+    user = store.get_user_by_email(req.email)
+    if not user or not auth.verify_password(req.password, user["password_hash"]):
+        auth.record_attempt(ip)
+        store.audit(ip, "login_failed", target=req.email[:120])
+        raise HTTPException(status_code=401, detail="Email or password is incorrect.")
+    auth.clear_attempts(ip)
+    store.audit(user["email"], "login", target=ip)
+    _set_session(response, auth.create_token(user), request)
+    return {"user": _public_user(user)}
+
+
+@app.post("/api/auth/logout")
+async def logout(request: Request, response: Response):
+    user = auth.user_from_request(request)
+    if user:
+        store.audit(user["email"], "logout")
+    response.delete_cookie(SESSION_COOKIE, path="/")
+    return {"ok": True}
+
+
+@app.get("/api/auth/me")
+async def me(user: dict = Depends(auth.require_user)):
+    return {"user": _public_user(user)}
+
+
+def _set_session(response: Response, token: str, request: Request) -> None:
+    response.set_cookie(
+        SESSION_COOKIE,
+        token,
+        max_age=int(SESSION_TTL),
+        httponly=True,
+        samesite="lax",
+        secure=_is_https(request),
+        path="/",
+    )
+
+
+def _public_user(user: dict) -> dict:
+    return {"id": user["id"], "email": user["email"], "name": user.get("name") or ""}
+
+
+# ------------------------------------------------------------------------------- api
+@app.get("/api/health")
+async def health():
+    providers = await llm.health()
+    return {
+        "status": "ok",
+        "app": APP_NAME,
+        "time": time.time(),
+        "providers": providers,
+        "lenses": [
+            {"key": l.key, "name": l.name, "focus": l.focus, "frameworks": list(l.frameworks)}
+            for l in LENSES
+        ],
+    }
+
+
+@app.get("/api/stats")
+async def stats(user: dict = Depends(auth.require_user)):
+    return store.stats(user["id"])
+
+
+@app.get("/api/scans")
+async def scans(limit: int = 25, user: dict = Depends(auth.require_user)):
+    return {"scans": store.list_scans(user["id"], max(1, min(limit, 100)))}
+
+
+@app.get("/api/scans/{scan_id}")
+async def scan_detail(scan_id: str, user: dict = Depends(auth.require_user)):
+    payload = store.get_scan(scan_id, user["id"])
+    if not payload:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    return payload
+
+
+@app.get("/api/audit")
+async def audit_log(limit: int = 50, user: dict = Depends(auth.require_user)):
+    return {"audit": store.recent_audit(user["email"], max(1, min(limit, 200)))}
+
+
+@app.post("/api/scan")
+async def scan(req: ScanRequest, request: Request, user: dict = Depends(auth.require_user)):
+    host, error = engine.validate_target(req.target)
+    if error:
+        raise HTTPException(status_code=400, detail=error)
+    if not req.authorized:
+        raise HTTPException(
+            status_code=403,
+            detail="You must confirm you are authorised to assess this target.",
+        )
+    try:
+        await net.ensure_public_host(host)
+    except net.TargetNotAllowed as exc:
+        store.audit(user["email"], "scan_blocked", target=host, detail=str(exc)[:300])
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    actor = user["email"]
+    store.audit(actor, "scan_authorized", target=host,
+                detail=f"company={req.company!r} depth={req.depth} attestation=accepted")
+
+    async def stream():
+        queue: asyncio.Queue = asyncio.Queue()
+
+        async def emit(event: dict) -> None:
+            await queue.put(event)
+
+        async def worker() -> None:
+            if _scan_slots.locked():
+                await emit({"type": "phase", "phase": "queue", "status": "running",
+                            "detail": "Waiting for a free assessment slot."})
+            async with _scan_slots:
+                try:
+                    await emit({"type": "phase", "phase": "scan", "status": "running",
+                                "detail": f"Running live checks against {host}."})
+                    ev = await engine.scan(host)
+                    await emit({"type": "scan", "evidence": ev.to_dict()})
+                    if req.depth == "fast":
+                        report = {"verdict": {
+                            "headline": f"Automated posture: grade {ev.scores.get('grade')}",
+                            "executive_summary": "Fast mode ran the deterministic scanner only. "
+                                                 "Switch to full depth for the multi-model council.",
+                            "overall_risk": (
+                                "critical" if ev.scores.get("risk_score", 0) >= 85
+                                else "high" if ev.scores.get("risk_score", 0) >= 60
+                                else "medium" if ev.scores.get("risk_score", 0) >= 30
+                                else "low"
+                            ),
+                            "risk_score": ev.scores.get("risk_score", 0), "decision": "review",
+                            "priorities": engine.build_priorities(ev.findings),
+                            "compliance": engine.build_compliance(ev.findings),
+                            "safeguards": [], "confidence": 0.6,
+                            "scanner_only": True,
+                        }}
+                    else:
+                        report = await run_council(ev, emit)
+                    payload = {
+                        "host": host, "company": req.company, "created_at": time.time(),
+                        "evidence": ev.to_dict(), "council": report, "scores": ev.scores,
+                    }
+                    scan_id = store.save_scan(user["id"], host, req.company, payload)
+                    store.audit(actor, "scan_complete", target=host,
+                                detail=f"scan_id={scan_id} grade={ev.scores.get('grade')} "
+                                       f"risk={ev.scores.get('risk_score')}")
+                    await emit({"type": "saved", "scan_id": scan_id})
+                    await emit({"type": "done"})
+                except asyncio.CancelledError:
+                    store.audit(actor, "scan_cancelled", target=host)
+                    raise
+                except net.TargetNotAllowed as exc:
+                    store.audit(actor, "scan_blocked", target=host, detail=str(exc)[:300])
+                    await emit({"type": "error", "message": str(exc)})
+                    await emit({"type": "done"})
+                except Exception as exc:  # noqa: BLE001 - report the failure honestly
+                    store.audit(actor, "scan_error", target=host, detail=f"{type(exc).__name__}: {exc}"[:400])
+                    await emit({"type": "error", "message": f"{type(exc).__name__}: {exc}"})
+                    await emit({"type": "done"})
+                finally:
+                    await queue.put(None)
+
+        task = asyncio.create_task(worker())
+
+        async def gen():
+            try:
+                while True:
+                    item = await queue.get()
+                    if item is None:
+                        break
+                    yield f"data: {json.dumps(item, default=str)}\n\n"
+                    if await request.is_disconnected():
+                        task.cancel()
+                        break
+            finally:
+                if not task.done():
+                    task.cancel()
+
+        async for chunk in gen():
+            yield chunk
+
+    return StreamingResponse(stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+@app.exception_handler(404)
+async def not_found(request: Request, exc):
+    """API callers get JSON; browsers get a real 404 page with a way out.
+
+    This used to redirect to the landing page, which hid broken links instead of
+    surfacing them.
+    """
+    if request.url.path.startswith("/api/"):
+        return JSONResponse({"detail": "Not found"}, status_code=404)
+    return FileResponse(STATIC / "404.html", status_code=404, headers={"Cache-Control": "no-store"})

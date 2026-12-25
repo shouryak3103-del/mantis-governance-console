@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>New assessment — MANTIS</title>
+<link rel="icon" href="/static/img/logo.svg" />
+<link rel="stylesheet" href="/static/css/mantis.css?v=3" />
+</head>
+<body>
+<div class="shell">
+  <aside id="shell-sidebar"></aside>
+  <div class="main">
+    <header id="shell-topbar"></header>
+    <div class="content">
+
+      <div class="page-head">
+        <div>
+          <div class="eyebrow">Assessment</div>
+          <h2>Point MANTIS at a domain</h2>
+        </div>
+      </div>
+
+      <div class="split">
+        <div style="display:flex;flex-direction:column;gap:14px">
+          <form class="panel" id="scan-form">
+            <div class="panel-head"><h3>Target</h3></div>
+            <div class="panel-body">
+              <div class="form-error" id="form-error" role="alert"></div>
+
+              <div class="field" style="margin-bottom:14px">
+                <label for="target">Domain</label>
+                <input class="input" id="target" name="target" placeholder="acme.com" autocomplete="off" spellcheck="false" required />
+                <span class="hint">Root domain only. No paths, ports or wildcards.</span>
+              </div>
+
+              <div class="field" style="margin-bottom:14px">
+                <label for="company">Organisation <span class="faint">(optional)</span></label>
+                <input class="input" id="company" name="company" placeholder="Acme Corp" autocomplete="organization" />
+              </div>
+
+              <div class="field" style="margin-bottom:16px">
+                <label for="depth">Depth</label>
+                <select class="select" id="depth">
+                  <option value="full">Full council — 5 models × 5 lenses + peer audit</option>
+                  <option value="fast">Fast — deterministic scanner only</option>
+                </select>
+              </div>
+
+              <label class="check" style="margin-bottom:18px">
+                <input type="checkbox" id="authorized" />
+                <span>I confirm I am authorised to assess this domain. MANTIS performs read-only
+                  checks and refuses protected targets.</span>
+              </label>
+
+              <button class="btn btn-lime btn-block" type="submit" id="submit">Begin assessment</button>
+            </div>
+          </form>
+
+          <div class="panel">
+            <div class="panel-head"><h3>What runs</h3></div>
+            <div class="panel-body">
+              <ul class="small" style="padding-left:16px;line-height:1.7">
+                <li>DNS, TLS chain and negotiated protocol</li>
+                <li>Security headers and cookie flags</li>
+                <li>SPF, DKIM selectors and DMARC policy</li>
+                <li>Well-known paths and disclosure files</li>
+                <li>Public credential exposure for the domain</li>
+                <li>Dependency advisories for detected stack</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:14px">
+          <div class="panel">
+            <div class="panel-head">
+              <h3>Run</h3>
+              <div class="spacer"></div>
+              <span class="tag info" id="run-state">idle</span>
+            </div>
+            <div class="panel-body">
+              <div class="meter" style="margin-bottom:14px"><i id="progress" style="width:0"></i></div>
+              <div class="roster" id="roster">
+                <div class="empty" style="grid-column:1/-1">Models appear here once the panel is seated.</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h3>Signal</h3>
+              <div class="spacer"></div>
+              <span class="tiny" id="elapsed"></span>
+            </div>
+            <div class="panel-body tight">
+              <div class="feed" id="feed"><div class="ln"><span class="t">—</span><span class="faint">Waiting for a run.</span></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+<script src="/static/js/shell.js?v=3"></script>
+<script src="/static/js/scan.js?v=3"></script>
+</body>
+</html>

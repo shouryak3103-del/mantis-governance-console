@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Report — MANTIS</title>
+<link rel="icon" href="/static/img/logo.svg" />
+<link rel="stylesheet" href="/static/css/mantis.css?v=3" />
+</head>
+<body>
+<div class="shell">
+  <aside id="shell-sidebar"></aside>
+  <div class="main">
+    <header id="shell-topbar"></header>
+    <div class="content" id="report">
+      <div class="empty">Loading report…</div>
+    </div>
+  </div>
+</div>
+
+<template id="tpl-report">
+  <div class="page-head">
+    <div>
+      <div class="eyebrow" id="r-crumb">Report</div>
+      <h2 id="r-host">—</h2>
+    </div>
+    <div class="spacer"></div>
+    <button class="btn btn-ghost btn-sm" id="r-export">Export JSON</button>
+    <a class="btn btn-lime btn-sm" id="r-rerun">Re-run</a>
+  </div>
+
+  <div class="panel" style="margin-bottom:14px">
+    <div class="panel-body">
+      <div class="gauge-wrap">
+        <div class="gauge">
+          <canvas id="r-gauge"></canvas>
+          <div class="gauge-center">
+            <div class="gauge-num" id="r-score">—</div>
+            <div class="gauge-cap">risk / 100</div>
+          </div>
+        </div>
+        <div style="flex:1;min-width:240px">
+          <div class="eyebrow" id="r-risk">—</div>
+          <h3 id="r-headline" style="font-size:23px;margin:8px 0 10px;letter-spacing:-0.03em">—</h3>
+          <p class="small" id="r-summary" style="max-width:66ch"></p>
+          <div id="r-meta" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:14px"></div>
+        </div>
+        <div class="radar-wrap" style="width:250px;flex:none">
+          <canvas id="r-radar"></canvas>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="split" style="margin-bottom:14px">
+    <div class="panel">
+      <div class="panel-head">
+        <h3>Corroborated findings</h3>
+        <div class="spacer"></div>
+        <span class="tiny" id="r-support-note"></span>
+      </div>
+      <div class="panel-body tight" id="r-corroborated"></div>
+    </div>
+    <div class="panel" style="position:sticky;top:76px;align-self:start">
+      <div class="panel-head"><h3>Ranked plan</h3></div>
+      <div class="panel-body tight" id="r-plan"></div>
+    </div>
+  </div>
+
+  <div class="panel" style="margin-bottom:14px">
+    <div class="panel-head">
+      <h3>Council reviews</h3>
+      <div class="spacer"></div>
+      <span class="tiny" id="r-council-note"></span>
+    </div>
+    <div class="panel-body">
+      <div class="grid cols-2" id="r-reviews"></div>
+      <div id="r-rejected" style="margin-top:12px"></div>
+    </div>
+  </div>
+
+  <div class="split" style="margin-bottom:14px">
+    <div class="panel">
+      <div class="panel-head"><h3>Peer review</h3></div>
+      <div class="panel-body" id="r-peer"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head">
+        <h3>Safeguard agent</h3>
+        <div class="spacer"></div>
+        <span id="r-sg-badge"></span>
+      </div>
+      <div class="panel-body" id="r-safeguard"></div>
+    </div>
+  </div>
+
+  <div class="split" style="margin-bottom:14px">
+    <div class="panel">
+      <div class="panel-head"><h3>Framework coverage</h3></div>
+      <div class="panel-body tight" id="r-compliance"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head">
+        <h3>Automated findings</h3>
+        <div class="spacer"></div>
+        <span class="tiny" id="r-auto-note"></span>
+      </div>
+      <div class="panel-body tight" id="r-findings"></div>
+    </div>
+  </div>
+
+  <details class="raw" id="r-raw">
+    <summary>Raw scanner evidence</summary>
+    <pre id="r-raw-body"></pre>
+  </details>
+</template>
+
+<script src="/static/js/shell.js?v=3"></script>
+<script src="/static/js/verdict.js?v=3"></script>
+</body>
+</html>

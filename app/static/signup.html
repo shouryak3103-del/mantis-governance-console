@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Create account — MANTIS</title>
+<link rel="icon" href="/static/img/logo.svg" />
+<link rel="stylesheet" href="/static/css/mantis.css?v=3" />
+</head>
+<body>
+<div class="auth">
+  <div class="auth-panel">
+    <a class="brand" href="/" style="padding:0">
+      <img src="/static/img/logo.svg" alt="" width="30" height="30" />
+      <div>
+        <div class="brand-word">MANTIS</div>
+        <div class="brand-sub">Governance &amp; offence</div>
+      </div>
+    </a>
+
+    <form class="auth-form" id="signup-form" novalidate>
+      <div class="eyebrow" style="margin-bottom:10px">New workspace</div>
+      <h1>Create account</h1>
+      <p class="small" style="margin-bottom:22px">Assessments and reports stay scoped to your account.</p>
+
+      <div class="form-error" id="form-error" role="alert"></div>
+
+      <div class="field" style="margin-bottom:14px">
+        <label for="name">Name</label>
+        <input class="input" id="name" name="name" type="text" autocomplete="name" placeholder="Alex Moreau" />
+      </div>
+      <div class="field" style="margin-bottom:14px">
+        <label for="email">Work email</label>
+        <input class="input" id="email" name="email" type="email" autocomplete="email" placeholder="you@company.com" required />
+      </div>
+      <div class="field" style="margin-bottom:8px">
+        <label for="password">Password</label>
+        <input class="input" id="password" name="password" type="password" autocomplete="new-password" placeholder="At least 8 characters" required />
+      </div>
+      <p class="hint" style="margin-bottom:20px">Minimum 8 characters. Stored as a PBKDF2 hash, never in plain text.</p>
+
+      <button class="btn btn-lime btn-block" type="submit" id="submit">Create account</button>
+
+      <p class="auth-alt" style="margin-top:18px">
+        Already have one? <a href="/login">Sign in</a>
+      </p>
+    </form>
+
+    <div class="tiny" style="text-align:center">By continuing you confirm you will only assess domains you are authorised to test.</div>
+  </div>
+
+  <aside class="auth-aside">
+    <div class="eyebrow" style="color:rgba(247,245,239,.55)">What you get</div>
+    <div>
+      <h2>One console<br />for <span class="lime">governance</span><br />and offence.</h2>
+      <ul style="color:rgba(247,245,239,.72);font-size:14px;margin-top:20px;padding-left:18px;line-height:1.8">
+        <li>Deterministic evidence collection</li>
+        <li>Five-lens model council with peer audit</li>
+        <li>Ranked remediation with owners and effort</li>
+        <li>Framework gap mapping and an audit trail</li>
+      </ul>
+    </div>
+    <div style="font-family:var(--mono);font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:rgba(247,245,239,.5)">
+      No card required
+    </div>
+  </aside>
+</div>
+<script src="/static/js/shell.js?v=3"></script>
+<script src="/static/js/auth.js?v=3"></script>
+</body>
+</html>

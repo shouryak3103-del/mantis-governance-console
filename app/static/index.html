@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>MANTIS — AI governance and offensive security</title>
+<meta name="description" content="MANTIS probes your public attack surface, then puts the evidence in front of five independent models. Every finding is traceable." />
+<link rel="icon" href="/static/img/logo.svg" />
+<link rel="stylesheet" href="/static/css/mantis.css?v=3" />
+</head>
+<body>
+
+<nav class="topnav">
+  <a class="brand" href="/" style="padding:0">
+    <img src="/static/img/logo.svg" alt="" width="28" height="28" />
+    <div>
+      <div class="brand-word">MANTIS</div>
+      <div class="brand-sub">Governance &amp; offence</div>
+    </div>
+  </a>
+  <div class="links">
+    <a href="#method">Method</a>
+    <a href="#evidence">Evidence</a>
+    <a href="#providers">Providers</a>
+    <a href="/tutorial">Walkthrough</a>
+  </div>
+  <div class="spacer"></div>
+  <a class="btn btn-ghost btn-sm" href="/login">Sign in</a>
+  <a class="btn btn-lime btn-sm" href="/signup">Open console</a>
+</nav>
+
+<header class="hero">
+  <div class="hero-copy">
+    <div class="eyebrow">AI governance · offensive security · evidence first</div>
+    <h1 class="display">Audit the AI stack you <span class="hl">can't see</span>.</h1>
+    <p class="lede">
+      MANTIS probes the surface you authorise — transport, DNS, headers, email
+      authentication, exposed paths, dependency CVEs — then puts that evidence in front of
+      five independent models. Every finding carries the evidence that produced it.
+      Nothing is invented.
+    </p>
+    <div class="hero-actions">
+      <a class="btn btn-lime" href="/signup">Run a free assessment</a>
+      <a class="btn btn-ghost" href="/tutorial">See the method →</a>
+    </div>
+    <p class="tiny" style="margin-top:18px">
+      Read-only probes. Authorisation attested per run. Protected domains refused in code.
+    </p>
+  </div>
+  <div class="hero-canvas-wrap">
+    <canvas id="orbit" aria-hidden="true"></canvas>
+    <div class="canvas-caption">Live surface model · read-only</div>
+  </div>
+</header>
+
+<div class="ticker" aria-hidden="true">
+  <div class="ticker-track" id="ticker"></div>
+</div>
+
+<section class="section" id="method">
+  <div class="section-head">
+    <div class="eyebrow">01 — Method</div>
+    <h2>Three moves, no theatre.</h2>
+  </div>
+  <div class="steps">
+    <div class="step">
+      <div class="step-num">01</div>
+      <h3>Collect</h3>
+      <p>Deterministic probes against the domain you authorise. DNS, TLS, response headers,
+        SPF/DKIM/DMARC, well-known paths, public credential exposure, dependency advisories.
+        Same inputs, same output, timestamped.</p>
+    </div>
+    <div class="step">
+      <div class="step-num">02</div>
+      <h3>Cross-examine</h3>
+      <p>Each seated model runs five specialist lenses independently, then consolidates its
+        own review. Peer reviewers audit the panel. A safeguard agent attacks the conclusions
+        before you see them.</p>
+    </div>
+    <div class="step">
+      <div class="step-num">03</div>
+      <h3>Decide</h3>
+      <p>One verdict: risk score, grade, ranked remediation with owners and effort, and the
+        framework gaps that follow. Findings carry a support count so you know what the
+        panel actually agreed on.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="evidence">
+  <div class="section-head">
+    <div class="eyebrow">02 — Evidence</div>
+    <h2>What gets measured.</h2>
+  </div>
+  <div class="evidence-grid">
+    <div class="evidence-card"><div class="k">Transport</div><div class="v">TLS posture</div><div class="d">Certificate chain, expiry, negotiated version, downgrade exposure.</div></div>
+    <div class="evidence-card"><div class="k">Identity</div><div class="v">Email authentication</div><div class="d">SPF, DKIM selectors, DMARC policy and alignment.</div></div>
+    <div class="evidence-card"><div class="k">Surface</div><div class="v">Security headers</div><div class="d">CSP, HSTS, frame and content-type protections, referrer policy.</div></div>
+    <div class="evidence-card"><div class="k">Exposure</div><div class="v">Reachable paths</div><div class="d">Admin, backup, config and disclosure endpoints left public.</div></div>
+    <div class="evidence-card"><div class="k">Secrets</div><div class="v">Credential leaks</div><div class="d">Public breach exposure for the domain's mailboxes.</div></div>
+    <div class="evidence-card"><div class="k">Supply</div><div class="v">Dependency CVEs</div><div class="d">Advisory matches against detected stack fingerprints.</div></div>
+    <div class="evidence-card"><div class="k">Governance</div><div class="v">AI system signals</div><div class="d">Model endpoints, SDK markers, inventory and disclosure gaps.</div></div>
+    <div class="evidence-card"><div class="k">Disclosure</div><div class="v">Reporting channel</div><div class="d">security.txt presence and a usable contact for researchers.</div></div>
+  </div>
+</section>
+
+<section class="section" id="providers">
+  <div class="section-head">
+    <div class="eyebrow">03 — Providers</div>
+    <h2>The panel is whatever is genuinely reachable.</h2>
+  </div>
+  <div class="panel" style="max-width:820px">
+    <div class="panel-body tight" id="provider-list">
+      <div class="empty">Checking provider state…</div>
+    </div>
+  </div>
+  <p class="small" style="margin-top:14px;max-width:70ch">
+    MANTIS seats OpenRouter, Groq and Gemini models. If a provider is out of quota the panel
+    shrinks and says so — it never substitutes a fake answer or hides the gap.
+  </p>
+</section>
+
+<section class="section">
+  <div class="section-head">
+    <div class="eyebrow">04 — Lenses</div>
+    <h2>Five ways to look at the same system.</h2>
+  </div>
+  <div class="grid cols-3" id="lens-grid"></div>
+</section>
+
+<section class="cta-band">
+  <h2>Point it at a domain. Get an answer you can <span class="lime">defend</span>.</h2>
+  <div style="display:flex;gap:12px;flex-wrap:wrap">
+    <a class="btn btn-lime" href="/signup">Create an account</a>
+    <a class="btn btn-ghost" style="color:var(--paper);border-color:rgba(247,245,239,.4)" href="/login">Sign in</a>
+  </div>
+</section>
+
+<footer class="footer">
+  <span>MANTIS</span>
+  <span>·</span>
+  <span>Read-only assessment tool</span>
+  <span>·</span>
+  <span>Authorised targets only</span>
+  <div class="spacer"></div>
+  <span id="build-stamp">v2.0</span>
+</footer>
+
+<script src="/static/js/shell.js?v=3"></script>
+<script src="/static/js/landing.js?v=3"></script>
+</body>
+</html>

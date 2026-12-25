@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Reports — MANTIS</title>
+<link rel="icon" href="/static/img/logo.svg" />
+<link rel="stylesheet" href="/static/css/mantis.css?v=3" />
+</head>
+<body>
+<div class="shell">
+  <aside id="shell-sidebar"></aside>
+  <div class="main">
+    <header id="shell-topbar"></header>
+    <div class="content">
+      <div class="page-head">
+        <div>
+          <div class="eyebrow">Archive</div>
+          <h2>Reports</h2>
+        </div>
+        <div class="spacer"></div>
+        <input class="input" id="filter" placeholder="Filter by host or org" style="max-width:260px" />
+        <a class="btn btn-lime" href="/app/scan">New assessment</a>
+      </div>
+
+      <div class="panel">
+        <div class="panel-body tight" id="history">
+          <div class="empty">Loading…</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="/static/js/shell.js?v=3"></script>
+<script src="/static/js/history.js?v=3"></script>
+</body>
+</html>

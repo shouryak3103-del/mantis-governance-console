@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Audit log — MANTIS</title>
+<link rel="icon" href="/static/img/logo.svg" />
+<link rel="stylesheet" href="/static/css/mantis.css?v=3" />
+</head>
+<body>
+<div class="shell">
+  <aside id="shell-sidebar"></aside>
+  <div class="main">
+    <header id="shell-topbar"></header>
+    <div class="content">
+      <div class="page-head">
+        <div>
+          <div class="eyebrow">Append-only</div>
+          <h2>Audit log</h2>
+        </div>
+        <div class="spacer"></div>
+        <button class="btn btn-ghost btn-sm" id="refresh">Refresh</button>
+      </div>
+      <div class="panel">
+        <div class="panel-body tight" id="audit">
+          <div class="empty">Loading…</div>
+        </div>
+      </div>
+      <p class="tiny" style="margin-top:12px">
+        Every authorisation attestation, run and failure is written here and never edited.
+      </p>
+    </div>
+  </div>
+</div>
+<script src="/static/js/shell.js?v=3"></script>
+<script src="/static/js/audit.js?v=3"></script>
+</body>
+</html>

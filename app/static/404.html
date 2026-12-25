@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Not found — MANTIS</title>
+<link rel="icon" href="/static/img/logo.svg" />
+<link rel="stylesheet" href="/static/css/mantis.css?v=3" />
+<style>
+  .nf { min-height: 100vh; display: grid; grid-template-rows: auto 1fr auto; }
+  .nf-top { padding: 22px 32px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 12px; }
+  .nf-body { display: grid; place-items: center; padding: 40px 24px; }
+  .nf-inner { width: min(560px, 100%); }
+  .nf-code {
+    font-family: var(--mono); font-size: clamp(64px, 16vw, 132px); line-height: 0.85;
+    letter-spacing: -0.06em; font-weight: 700; color: var(--ink);
+  }
+  .nf-code span { color: var(--magenta); }
+  .nf-rule { height: 3px; background: var(--ink); margin: 18px 0 20px; }
+  .nf-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
+  .nf-foot { padding: 16px 32px; border-top: 1px solid var(--line); font-family: var(--mono);
+    font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-50); }
+</style>
+</head>
+<body>
+<div class="nf">
+  <div class="nf-top">
+    <a class="brand" href="/" style="padding:0">
+      <img src="/static/img/logo.svg" alt="" width="28" height="28" />
+      <div>
+        <div class="brand-word">MANTIS</div>
+        <div class="brand-sub">Governance &amp; offence</div>
+      </div>
+    </a>
+  </div>
+
+  <div class="nf-body">
+    <div class="nf-inner">
+      <div class="eyebrow">404 · Route not found</div>
+      <div class="nf-code">4<span>0</span>4</div>
+      <div class="nf-rule"></div>
+      <h1 style="font-size:clamp(22px,4vw,30px);margin:0 0 10px">Nothing lives at this address.</h1>
+      <p class="small" style="color:var(--ink-70);max-width:46ch">
+        The page you asked for does not exist, was renamed, or the report id in the link is wrong.
+        Nothing was scanned and no assessment was run.
+      </p>
+      <div class="nf-actions">
+        <a class="btn btn-lime btn-sm" href="/app">Open the console</a>
+        <a class="btn btn-ghost btn-sm" href="/app/history">Reports</a>
+        <a class="btn btn-ghost btn-sm" href="/tutorial">How it works</a>
+        <a class="btn btn-ghost btn-sm" href="/">Home</a>
+      </div>
+    </div>
+  </div>
+
+  <div class="nf-foot">Mantis · read-only assessment console</div>
+</div>
+</body>
+</html>
