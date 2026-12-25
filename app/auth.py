@@ -106,7 +106,21 @@ def user_from_request(request: Request) -> dict | None:
     payload = read_token(token)
     if not payload:
         return None
-    return store.get_user(payload["uid"])
+    user = store.get_user(payload["uid"])
+    if user:
+        return user
+    # The token is HMAC-signed, so its claims are trustworthy. If the row is missing
+    # from this instance's database we still honour the session instead of bouncing the
+    # user back to sign-in: that redirect loop is the symptom of instance-local state.
+    if payload.get("email"):
+        return {
+            "id": payload["uid"],
+            "email": payload["email"],
+            "name": payload.get("name") or "",
+            "tutorial_seen": 0,
+            "unpersisted": True,
+        }
+    return None
 
 
 def require_user(request: Request) -> dict:

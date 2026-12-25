@@ -1,68 +1,89 @@
-"""SQLite persistence: users, owner-scoped scans, append-only audit log."""
+"""Persistence: users, owner-scoped scans, append-only audit log.
+
+Backed by SQLite for local runs and by PostgreSQL when ``DATABASE_URL`` is set. The
+database is shared state: on serverless hosting every instance must see the same rows,
+otherwise a session is valid on one instance and unknown on the next.
+"""
 
 from __future__ import annotations
 
 import json
-import sqlite3
 import threading
 import time
 import uuid
 from typing import Any
 
-from .config import DB_PATH
+from . import db
+from .db import IS_POSTGRES
+
+# Kept as a module attribute so callers and tests can repoint the SQLite file.
+DB_PATH = db.DB_PATH
 
 _lock = threading.Lock()
 
+# PostgreSQL needs real column types; SQLite is happy with anything.
+_USERS_DDL = """
+    CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY,
+        email TEXT NOT NULL UNIQUE,
+        name TEXT DEFAULT '',
+        password_hash TEXT NOT NULL,
+        created_at {real} NOT NULL,
+        tutorial_seen INTEGER NOT NULL DEFAULT 0
+    )
+"""
+_SCANS_DDL = """
+    CREATE TABLE IF NOT EXISTS scans (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL DEFAULT '',
+        host TEXT NOT NULL,
+        company TEXT DEFAULT '',
+        created_at {real} NOT NULL,
+        posture_grade TEXT DEFAULT '',
+        risk_score {real} DEFAULT 0,
+        payload TEXT NOT NULL
+    )
+"""
+_AUDIT_DDL = """
+    CREATE TABLE IF NOT EXISTS audit_log (
+        id {serial} PRIMARY KEY,
+        ts {real} NOT NULL,
+        actor TEXT NOT NULL,
+        action TEXT NOT NULL,
+        target TEXT DEFAULT '',
+        detail TEXT DEFAULT ''
+    )
+"""
 
-def _connect() -> sqlite3.Connection:
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH, timeout=15.0)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA busy_timeout=15000")  # two server processes share this file
-    return conn
+
+def _ddl(template: str) -> str:
+    return template.format(
+        real="DOUBLE PRECISION" if IS_POSTGRES else "REAL",
+        serial="BIGSERIAL" if IS_POSTGRES else "INTEGER",
+    )
+
+
+def _connect() -> db.Connection:
+    """Return a connection for whichever backend is configured."""
+    global DB_PATH
+    # A caller may have repointed the SQLite file; keep the driver in step.
+    if db.DB_PATH != DB_PATH:
+        db.DB_PATH = DB_PATH
+    return db.connect()
 
 
 def init_db() -> None:
     with _lock, _connect() as conn:
-        conn.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS users (
-                id TEXT PRIMARY KEY,
-                email TEXT NOT NULL UNIQUE,
-                name TEXT DEFAULT '',
-                password_hash TEXT NOT NULL,
-                created_at REAL NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS scans (
-                id TEXT PRIMARY KEY,
-                owner_id TEXT NOT NULL DEFAULT '',
-                host TEXT NOT NULL,
-                company TEXT DEFAULT '',
-                created_at REAL NOT NULL,
-                posture_grade TEXT DEFAULT '',
-                risk_score REAL DEFAULT 0,
-                payload TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS audit_log (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                ts REAL NOT NULL,
-                actor TEXT NOT NULL,
-                action TEXT NOT NULL,
-                target TEXT DEFAULT '',
-                detail TEXT DEFAULT ''
-            );
-            CREATE INDEX IF NOT EXISTS idx_scans_created ON scans(created_at DESC);
-            CREATE INDEX IF NOT EXISTS idx_scans_owner ON scans(owner_id, created_at DESC);
-            """
-        )
+        for statement in (_ddl(_USERS_DDL), _ddl(_SCANS_DDL), _ddl(_AUDIT_DDL)):
+            conn.script(statement)
+        conn.script("CREATE INDEX IF NOT EXISTS idx_scans_created ON scans(created_at DESC)")
+        conn.script("CREATE INDEX IF NOT EXISTS idx_scans_owner ON scans(owner_id, created_at DESC)")
         _migrate(conn)
 
 
-def _migrate(conn: sqlite3.Connection) -> None:
+def _migrate(conn: db.Connection) -> None:
     """Add columns that predate the current schema. Safe to run on every boot."""
-    columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
-    if "tutorial_seen" not in columns:
+    if "tutorial_seen" not in conn.columns("users"):
         conn.execute("ALTER TABLE users ADD COLUMN tutorial_seen INTEGER NOT NULL DEFAULT 0")
 
 
