@@ -1,7 +1,7 @@
 /* Reports archive with client-side filtering. */
 (function () {
   "use strict";
-  const { el, api, date, $ } = window.M;
+  const { el, api, date, $, skeleton } = window.M;
 
   const gradeClass = (grade) =>
     ({ A: "ok", B: "ok", C: "medium", D: "high", F: "critical" }[grade] || "info");
@@ -14,7 +14,7 @@
         el("div", { style: { marginBottom: "10px" }, text: "Nothing matches." }),
         el("a", { class: "btn btn-lime btn-sm", href: "/app/scan", text: "Run an assessment" }));
     }
-    return el("table", { class: "table" },
+    return el("table", { class: "table rows-in" },
       el("thead", {}, el("tr", {},
         el("th", { text: "When" }), el("th", { text: "Target" }), el("th", { text: "Organisation" }),
         el("th", { text: "Grade" }), el("th", { text: "Risk" }), el("th", { text: "" }))),
@@ -41,6 +41,9 @@
 
   async function boot() {
     await window.M.mountShell({ active: "/app/history", title: "Reports", sub: "Every assessment you have run" });
+    $("#history").replaceChildren(
+      el("div", { class: "panel-body" }, ...skeleton.rows(4)),
+      el("div", { class: "panel-body" }, skeleton.line("w40")));
     try {
       scans = await api("/api/scans?limit=100").then((d) => d.scans);
     } catch (err) {

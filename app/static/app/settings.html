@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Settings — MANTIS</title>
 <link rel="icon" href="/static/img/logo.svg" />
-<link rel="stylesheet" href="/static/css/mantis.css?v=3" />
+<link rel="stylesheet" href="/static/css/mantis.css?v=5" />
 </head>
 <body>
 <div class="shell">
@@ -26,6 +26,28 @@
             <div class="panel-head"><h3>Account</h3></div>
             <div class="panel-body">
               <div class="kv" id="account"></div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><h3>Walkthrough</h3></div>
+            <div class="panel-body">
+              <p class="small" style="margin-bottom:14px">
+                The animated walkthrough plays once on a new account. Replay it any time — it runs
+                hands-free and can be paused with the space bar.
+              </p>
+              <a class="btn btn-lime btn-sm" href="/tutorial?replay=1">Replay the walkthrough</a>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><h3>Source bundle</h3></div>
+            <div class="panel-body">
+              <p class="small" style="margin-bottom:14px">
+                Download the running source tree as a zip. It is built from disk on each request,
+                so it always matches the deployed code. Credentials and runtime data are excluded.
+              </p>
+              <a class="btn btn-ghost btn-sm" href="/api/bundle" download>Download source bundle</a>
             </div>
           </div>
 
@@ -63,7 +85,7 @@
     </div>
   </div>
 </div>
-<script src="/static/js/shell.js?v=3"></script>
-<script src="/static/js/settings.js?v=3"></script>
+<script src="/static/js/shell.js?v=5"></script>
+<script src="/static/js/settings.js?v=5"></script>
 </body>
 </html>

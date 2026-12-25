@@ -5,12 +5,18 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
+# An explicit PORT from the caller wins over .env, so one checkout can serve
+# more than one port (supervise.sh serves 12000 and 12001).
+PORT_OVERRIDE="${PORT:-}"
+
 if [ -f .env ]; then
   set -a
   # shellcheck disable=SC1091
   . ./.env
   set +a
 fi
+
+[ -n "$PORT_OVERRIDE" ] && PORT="$PORT_OVERRIDE"
 
 PY=python3
 if [ -x .venv/bin/python ]; then

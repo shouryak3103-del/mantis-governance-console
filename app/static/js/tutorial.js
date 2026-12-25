@@ -3,8 +3,6 @@
   "use strict";
   const { $, el } = window.M;
 
-  const DURATION = 9000;
-
   /* ------------------------------------------------------------------ visuals */
   function frame(content) {
     return `<svg viewBox="0 0 400 260" role="img">
@@ -217,16 +215,71 @@
   ];
 
   /* -------------------------------------------------------------------- state */
+  const PARAMS = new URLSearchParams(location.search);
+  const MODE = PARAMS.get("welcome") === "1" ? "welcome" : PARAMS.get("replay") === "1" ? "replay" : "public";
+  const DURATION = 9000;
+  const LAST_DURATION = MODE === "welcome" ? 12000 : DURATION;
+  const RING_LENGTH = 106.8;
+
   let index = 0;
   let paused = false;
   let startedAt = 0;
   let raf = null;
+  let finished = false;
 
   const bar = $("#bar");
   const dots = $("#dots");
+  const ring = $("#ring");
+  const copy = $("#copy");
+
+  function markSeen() {
+    return fetch("/api/auth/tutorial-seen", { method: "POST", credentials: "same-origin" }).catch(() => null);
+  }
+
+  function enterConsole() {
+    if (finished) return;
+    finished = true;
+    cancelAnimationFrame(raf);
+    markSeen().finally(() => {
+      location.href = "/app";
+    });
+  }
+
+  /* Configure the chrome for the mode we were opened in. */
+  async function setupMode() {
+    let user = null;
+    try {
+      const res = await fetch("/api/auth/me", { credentials: "same-origin" });
+      if (res.ok) user = (await res.json()).user;
+    } catch (_) {
+      /* anonymous visitor: the public walkthrough keeps the signup CTA */
+    }
+
+    if (!user) return;
+
+    $("#brand").href = "/app";
+    $("#cta").textContent = "Skip to the console";
+    $("#cta").href = "/app";
+
+    if (MODE === "welcome") {
+      $("#welcome-slot").append(
+        el("span", { class: "welcome-chip" },
+          el("i", { class: "dot" }),
+          "First run · plays automatically"));
+    }
+  }
 
   function paintDots() {
-    dots.replaceChildren(...STEPS.map((_, i) => el("i", { class: i === index ? "on" : "" })));
+    dots.replaceChildren(...STEPS.map((_, i) =>
+      el("i", {
+        class: i === index ? "on" : "",
+        title: "Step " + (i + 1),
+        onclick: () => go(i),
+      })));
+  }
+
+  function duration() {
+    return index === STEPS.length - 1 ? LAST_DURATION : DURATION;
   }
 
   function render() {
@@ -237,8 +290,20 @@
     $("#step-tags").replaceChildren(...step.tags.map((tag) => el("span", { class: "tag", text: tag })));
     $("#stage").innerHTML = visuals[index]();
     paintDots();
+
+    // Restart the copy animation so the words arrive with the artwork.
+    copy.classList.remove("tut-step");
+    void copy.offsetWidth;
+    copy.classList.add("tut-step");
+
+    const last = index === STEPS.length - 1;
+    $("#foot-note").innerHTML = last && MODE === "welcome"
+      ? "Opening the console when this step finishes"
+      : 'Use <span class="kbd">←</span> <span class="kbd">→</span> to move · <span class="kbd">space</span> to pause';
+
     startedAt = performance.now();
     bar.style.width = "0%";
+    ring.style.strokeDashoffset = String(RING_LENGTH);
   }
 
   function go(next) {
@@ -248,20 +313,36 @@
 
   function tick(now) {
     if (!paused) {
-      const progress = (now - startedAt) / DURATION;
-      bar.style.width = Math.min(100, progress * 100) + "%";
-      if (progress >= 1) go(index + 1);
+      const progress = (now - startedAt) / duration();
+      const clamped = Math.min(1, progress);
+      bar.style.width = clamped * 100 + "%";
+      ring.style.strokeDashoffset = String(RING_LENGTH * (1 - clamped));
+      if (progress >= 1) {
+        if (MODE === "welcome" && index === STEPS.length - 1) {
+          enterConsole();
+          return;
+        }
+        go(index + 1);
+      }
     } else {
-      startedAt = now - (parseFloat(bar.style.width || "0") / 100) * DURATION;
+      startedAt = now - (parseFloat(bar.style.width || "0") / 100) * duration();
     }
     raf = requestAnimationFrame(tick);
   }
 
+  function togglePause() {
+    paused = !paused;
+    $("#pause").textContent = paused ? "Play" : "Pause";
+  }
+
   $("#next").addEventListener("click", () => go(index + 1));
   $("#prev").addEventListener("click", () => go(index - 1));
-  $("#pause").addEventListener("click", (event) => {
-    paused = !paused;
-    event.currentTarget.textContent = paused ? "Play" : "Pause";
+  $("#pause").addEventListener("click", togglePause);
+  $("#cta").addEventListener("click", (event) => {
+    if (MODE === "welcome") {
+      event.preventDefault();
+      enterConsole();
+    }
   });
 
   document.addEventListener("keydown", (event) => {
@@ -269,16 +350,22 @@
     if (event.key === "ArrowLeft") go(index - 1);
     if (event.key === " ") {
       event.preventDefault();
-      paused = !paused;
-      $("#pause").textContent = paused ? "Play" : "Pause";
+      togglePause();
     }
+    if (event.key === "Escape" && MODE === "welcome") enterConsole();
   });
 
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) paused = true;
+    if (document.hidden) {
+      paused = true;
+      $("#pause").textContent = "Play";
+    }
   });
 
-  render();
-  raf = requestAnimationFrame(tick);
   window.addEventListener("beforeunload", () => cancelAnimationFrame(raf));
+
+  setupMode().finally(() => {
+    render();
+    raf = requestAnimationFrame(tick);
+  });
 })();

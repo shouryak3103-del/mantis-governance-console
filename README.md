@@ -22,14 +22,30 @@ GROQ_API_KEY=your-groq-key        # optional: adds a second independent provider
 MANTIS_SEED_DEMO=0                # disable the public demo login on real deployments
 EOF
 
-./run.sh            # http://localhost:8000
+./run.sh            # http://localhost:8000, foreground
+./supervise.sh      # supervised: 12000 + 12001, restarts on crash
+```
+
+**Downloading the source.** Signed in: Settings → Source bundle, or `GET /api/bundle`.
+Without an account: `GET /dl/<token>`, where the token is printed at startup
+(`[bundle] shareable download: /dl/...`) and derived from `data/.session_secret` — unguessable,
+stable across restarts, and revoked by rotating that secret. Both routes rebuild the archive
+from disk on every request, so a download can never be older than the running code.
+
+For anything a real user opens, run the supervisor detached — a plain `./run.sh` dies with the
+terminal session that started it, and the proxy then answers 502 with an empty log:
+
+```bash
+setsid nohup ./supervise.sh >> /workspace/mantis.log 2>&1 < /dev/null &
 ```
 
 `run.sh` uses `./.venv` when it exists and refuses to start with a clear message if the
 dependencies are missing, rather than failing later with a stack trace. Install into the
 project venv, not into a global site-packages you may lose on container restart.
 
-Open `http://localhost:8000`, create an account, and you land in the console. The animated
+Open `http://localhost:8000` and create an account. The first sign-in plays the animated
+walkthrough hands-free (skip with the button or `esc`) and then drops you in the console; it never
+replays on later sign-ins. Replay it any time from Settings or `⌘K` → "Replay the walkthrough". The animated
 walkthrough lives at `/tutorial` (six steps, keyboard navigable, pauses on hover).
 
 The seeded demo login (`demo@mantis.dev` / `mantis-demo`) exists for local evaluation only. It is
@@ -89,9 +105,12 @@ no silent fallback that makes a dead provider look alive.
   automatically **when the account has purchased credits**. MANTIS checks `/api/v1/credits`, not the key's
   spending limit, so a key with a $1000 limit but $0 purchased credit is correctly reported as unavailable.
   Add credits and the frontier council seats itself with no code change.
-- **Groq** (`GROQ_API_KEY`): a fast, cheap third provider (Llama, Kimi, GPT-OSS). Useful when the
-  Gemini free tier is rate limited and OpenRouter has no credit — it keeps the panel multi-provider
-  instead of collapsing to a single vendor.
+- **Groq** (`GROQ_API_KEY`): the third independent provider. `GROQ_MODELS` lists only IDs the key
+  actually serves — currently GPT-OSS 120B, Qwen 3.8 27B and GPT-OSS 20B — and the catalogue is probed
+  against `/models` at runtime, so retired IDs surface as honest rejections rather than empty seats.
+  GPT-OSS are reasoning models: they spend reasoning tokens before emitting JSON, so give them headroom
+  on `max_tokens`. Groq keeps the panel multi-vendor when Gemini's free tier is exhausted and
+  OpenRouter has no credit.
 - If a model is unavailable, the council is filled from the remaining candidates. If it cannot be filled,
   MANTIS says so — it never invents a review. Coverage is reported in the verdict (`models_reviewed`,
   `lens_passes_ok`, rejected models with reasons).
@@ -124,6 +143,13 @@ The UI shows live provider status in the top bar and lists every rejected model 
 - **Corroboration is computed, not claimed.** Findings from different models are clustered by normalised
   title, so the same issue worded two ways counts once with a support count of 2/5 rather than twice at
   1/5. A single-model panel reports no agreement score instead of a meaningless 100%.
+- **Motion with intent.** One easing curve and one rise gesture across page entry, cards, rows and
+  toasts; counters animate, lists stagger, skeletons cover every fetch, and all of it collapses to
+  nothing under `prefers-reduced-motion`.
+- **First-run walkthrough.** `users.tutorial_seen` (migrated automatically) decides whether a sign-in
+  lands on `/tutorial?welcome=1` or `/app`. The walkthrough autoplays, shows a progress ring, and ends
+  in the console.
+- **⌘K palette.** Jump to any page, replay the walkthrough or sign out without touching the mouse.
 - **Real 404s.** Unknown paths return a branded 404 page with a `404` status and links back into the
   app; unknown `/api/` paths return JSON. Unknown paths used to redirect silently to the landing page,
   which hid broken links. A test crawls every page, collects every `/static/` reference and asserts each
@@ -142,7 +168,7 @@ app/
   store.py         SQLite persistence + append-only audit log
   scanners/        net.py, exposure.py, cves.py, engine.py
   static/          index.html, tutorial.html, app/*.html, css/mantis.css, js/*, img/logo.svg
-tests/             131 tests: auth, input handling, SSRF guard, findings, scoring, corroboration
+tests/             137 tests: auth, input handling, SSRF guard, findings, scoring, corroboration
                    clustering, council stage failures, provider caching and degradation, API contract
 ```
 

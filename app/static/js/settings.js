@@ -10,7 +10,9 @@
     $("#account").replaceChildren(
       el("dt", { text: "Name" }), el("dd", { text: user.name || "—" }),
       el("dt", { text: "Email" }), el("dd", { text: user.email }),
-      el("dt", { text: "Account ID" }), el("dd", { class: "mono tiny", text: user.id })
+      el("dt", { text: "Account ID" }), el("dd", { class: "mono tiny", text: user.id }),
+      el("dt", { text: "Walkthrough" }),
+      el("dd", { class: "small", text: user.tutorial_seen ? "Watched" : "Plays on next sign-in" })
     );
 
     try {

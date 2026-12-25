@@ -88,3 +88,28 @@ def test_throttle_window_expires(monkeypatch):
     later = time.time() + 400
     monkeypatch.setattr(auth.time, "time", lambda: later)
     assert not auth.throttled(ip)
+
+
+def test_concurrent_boot_writes_one_secret(tmp_path, monkeypatch):
+    """Two server processes booting together must agree on the signing key."""
+    import threading
+
+    monkeypatch.setattr(auth, "SESSION_SECRET", "")
+    monkeypatch.setattr(auth, "_SECRET_FILE", tmp_path / ".session_secret")
+
+    results: list[bytes] = []
+    start = threading.Barrier(8)
+
+    def reader() -> None:
+        start.wait()
+        results.append(auth._secret())
+
+    threads = [threading.Thread(target=reader) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert len(results) == 8
+    assert all(results), "secret must never be empty"
+    assert len(set(results)) == 1, "processes disagreed on the signing secret"

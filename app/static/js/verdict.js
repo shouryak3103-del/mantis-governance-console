@@ -1,7 +1,7 @@
 /* Report renderer: gauge, radar, corroborated findings, plan, council, QC, evidence. */
 (function () {
   "use strict";
-  const { el, api, date, $ } = window.M;
+  const { el, api, date, $, countUp } = window.M;
 
   const SEV_ORDER = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
   const PROVIDER_BADGE = { gemini: "GM", openrouter: "OR", groq: "GQ" };
@@ -152,7 +152,9 @@
     document.title = payload.host + " — MANTIS report";
     $("#r-crumb").textContent = "Report · " + date(payload.created_at);
     $("#r-host").textContent = payload.host;
-    $("#r-score").textContent = Math.round(riskScore);
+    const scoreNode = $("#r-score");
+    scoreNode.textContent = "0";
+    countUp(scoreNode, Math.round(riskScore), { duration: 900 });
     $("#r-risk").textContent = "Overall risk · " + String(verdict.overall_risk || "unknown").toUpperCase();
     $("#r-headline").textContent = verdict.headline || "No headline produced";
     $("#r-summary").textContent = verdict.executive_summary || "No executive summary was produced for this run.";
@@ -182,6 +184,7 @@
     if (!corroborated.length) {
       corrHost.replaceChildren(el("div", { class: "empty", text: "No cross-model findings (scanner-only run)." }));
     } else {
+      corrHost.classList.add("enter-stagger");
       corrHost.replaceChildren(...corroborated.map((item) =>
         el("div", { class: "finding" },
           sevTag(item.severity),

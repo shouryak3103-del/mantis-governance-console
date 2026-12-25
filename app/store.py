@@ -19,6 +19,7 @@ def _connect() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH, timeout=15.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=15000")  # two server processes share this file
     return conn
 
 
@@ -55,6 +56,14 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_scans_owner ON scans(owner_id, created_at DESC);
             """
         )
+        _migrate(conn)
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Add columns that predate the current schema. Safe to run on every boot."""
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+    if "tutorial_seen" not in columns:
+        conn.execute("ALTER TABLE users ADD COLUMN tutorial_seen INTEGER NOT NULL DEFAULT 0")
 
 
 # --- users ------------------------------------------------------------------------
@@ -78,6 +87,11 @@ def get_user(user_id: str) -> dict | None:
     with _connect() as conn:
         row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
     return dict(row) if row else None
+
+
+def set_tutorial_seen(user_id: str) -> None:
+    with _lock, _connect() as conn:
+        conn.execute("UPDATE users SET tutorial_seen = 1 WHERE id = ?", (user_id,))
 
 
 def count_users() -> int:

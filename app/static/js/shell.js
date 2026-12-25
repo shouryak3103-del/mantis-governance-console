@@ -46,15 +46,217 @@
     return data;
   }
 
-  function toast(message, kind) {
-    const node = el("div", { class: "toast " + (kind || ""), text: message });
-    document.body.append(node);
-    setTimeout(() => {
-      node.style.opacity = "0";
-      node.style.transition = "opacity .25s";
-      setTimeout(() => node.remove(), 260);
-    }, 3200);
+  function toastHost() {
+    let host = $(".toasts");
+    if (!host) {
+      host = el("div", { class: "toasts", role: "status", "aria-live": "polite" });
+      document.body.append(host);
+    }
+    return host;
   }
+
+  const TOAST_GLYPH = { ok: "✓", bad: "!", "": "·" };
+
+  function toast(message, kind) {
+    const host = toastHost();
+    let closed = false;
+    const dismiss = () => {
+      if (closed) return;
+      closed = true;
+      node.classList.add("leaving");
+      setTimeout(() => node.remove(), 200);
+    };
+    const node = el("div", { class: "toast " + (kind || "") },
+      el("span", { class: "toast-ico mono", style: { fontWeight: "700", textAlign: "center" }, text: TOAST_GLYPH[kind || ""] }),
+      el("div", { class: "toast-msg", text: message }),
+      el("button", { class: "toast-x", type: "button", "aria-label": "Dismiss", text: "×", onclick: dismiss }),
+      el("div", { class: "toast-timer" }));
+    host.append(node);
+    while (host.children.length > 4) host.firstElementChild.remove();
+    setTimeout(dismiss, 3800);
+    return node;
+  }
+
+  /* Count a number up into `node`. Respects reduced-motion and non-finite input. */
+  function countUp(node, target, options) {
+    const opts = options || {};
+    const decimals = opts.decimals || 0;
+    const fmt = (value) => value.toFixed(decimals);
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced || !Number.isFinite(target) || target === 0) {
+      node.textContent = Number.isFinite(target) ? fmt(target) : String(opts.fallback ?? "—");
+      return;
+    }
+    const duration = opts.duration || 620;
+    const start = performance.now();
+    const frame = (now) => {
+      const t = Math.min(1, (now - start) / duration);
+      node.textContent = fmt(target * (1 - Math.pow(1 - t, 3)));
+      if (t < 1) requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }
+
+  const skeleton = {
+    line: (width) => el("div", { class: "sk sk-line " + (width || "w80") }),
+    num: () => el("div", { class: "sk sk-num" }),
+    row: () => el("div", { class: "sk sk-row" }),
+    rows: (count) => Array.from({ length: count || 3 }, () => skeleton.row()),
+  };
+
+  /* Give the page body a single entrance gesture: children rise in sequence. */
+  function enterPage(root) {
+    const host = root || $(".content") || $(".auth-panel") || $(".tut-stage");
+    if (!host || host.dataset.entered) return;
+    host.dataset.entered = "1";
+    host.classList.add("enter-stagger");
+  }
+
+  /* Reveal sections as they scroll into view. Content stays visible without JS. */
+  function revealOnScroll(root) {
+    const nodes = $$(".reveal", root || document);
+    if (!nodes.length) return;
+    if (!("IntersectionObserver" in window)) {
+      nodes.forEach((node) => node.classList.add("in"));
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        entry.target.classList.add("in");
+        observer.unobserve(entry.target);
+      });
+    }, { rootMargin: "0px 0px -8% 0px", threshold: 0.08 });
+    nodes.forEach((node) => observer.observe(node));
+  }
+
+  /* ---------------------------------------------------------- command palette */
+  const COMMANDS = [
+    { label: "Overview", hint: "Console", href: "/app" },
+    { label: "New assessment", hint: "Run a scan", href: "/app/scan" },
+    { label: "Reports", hint: "Archive", href: "/app/history" },
+    { label: "Audit log", hint: "Activity", href: "/app/audit" },
+    { label: "Settings", hint: "Account", href: "/app/settings" },
+    { label: "Replay the walkthrough", hint: "Tutorial", href: "/tutorial?replay=1" },
+    { label: "Sign out", hint: "Session", action: "signout" },
+  ];
+
+  let palette = null;
+
+  function closePalette() {
+    if (!palette) return;
+    palette.remove();
+    palette = null;
+    document.removeEventListener("keydown", paletteEscape, true);
+  }
+
+  function paletteEscape(event) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closePalette();
+    }
+  }
+
+  function openPalette() {
+    if (palette) return;
+    let active = 0;
+    let matches = COMMANDS.slice();
+
+    const list = el("div", { class: "palette-list", role: "listbox" });
+    const input = el("input", {
+      class: "palette-input",
+      placeholder: "Jump to a page or run an action…",
+      "aria-label": "Command palette",
+      autocomplete: "off",
+      spellcheck: "false",
+    });
+    const box = el("div", { class: "palette-box" },
+      input,
+      list,
+      el("div", { class: "palette-foot" },
+        el("span", {}, el("span", { class: "kbd", text: "↑↓" }), " move"),
+        el("span", {}, el("span", { class: "kbd", text: "↵" }), " open"),
+        el("span", {}, el("span", { class: "kbd", text: "esc" }), " close")));
+
+    const run = (command) => {
+      if (!command) return;
+      closePalette();
+      if (command.action === "signout") {
+        api("/api/auth/logout", { method: "POST" }).finally(() => (location.href = "/"));
+        return;
+      }
+      location.href = command.href;
+    };
+
+    // Highlight is toggled in place. Re-rendering on hover would detach the node under
+    // the pointer, and the browser then drops the click that was about to fire.
+    const syncActive = () => {
+      Array.from(list.children).forEach((node, i) => {
+        if (node.classList.contains("palette-item")) node.classList.toggle("on", i === active);
+      });
+    };
+
+    const paint = () => {
+      list.replaceChildren();
+      if (!matches.length) {
+        list.append(el("div", { class: "palette-empty", text: "Nothing matches that." }));
+        return;
+      }
+      matches.forEach((command, i) => {
+        list.append(el("div", {
+          class: "palette-item" + (i === active ? " on" : ""),
+          role: "option",
+          onclick: () => run(command),
+          onmouseenter: () => { active = i; syncActive(); },
+        },
+          el("span", { text: command.label }),
+          el("div", { class: "spacer" }),
+          el("span", { class: "k", text: command.hint })));
+      });
+    };
+
+    const filter = () => {
+      const term = input.value.trim().toLowerCase();
+      matches = COMMANDS.filter((c) => (c.label + " " + c.hint).toLowerCase().includes(term));
+      active = 0;
+      paint();
+    };
+
+    input.addEventListener("input", filter);
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        active = (active + 1) % Math.max(1, matches.length);
+        syncActive();
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        active = (active - 1 + matches.length) % Math.max(1, matches.length);
+        syncActive();
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        run(matches[active]);
+      }
+      // Keep arrows and space away from page-level shortcuts (the tutorial listens on document).
+      event.stopPropagation();
+    });
+
+    palette = el("div", {
+      class: "palette",
+      onclick: (event) => { if (event.target === palette) closePalette(); },
+    }, box);
+    document.addEventListener("keydown", paletteEscape, true);
+    document.body.append(palette);
+    paint();
+    input.focus();
+  }
+
+  function paletteShortcut(event) {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+      event.preventDefault();
+      palette ? closePalette() : openPalette();
+    }
+  }
+  document.addEventListener("keydown", paletteShortcut);
 
   const time = (ts) =>
     new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
@@ -145,10 +347,19 @@
           el("h1", { text: opts.title || "Overview" }),
           el("div", { class: "sub", text: opts.sub || "" })),
         el("div", { class: "spacer" }),
+        el("button", {
+          class: "btn btn-ghost btn-sm palette-trigger",
+          type: "button",
+          title: "Search pages and actions",
+          onclick: () => openPalette(),
+        },
+          el("span", { class: "mono", style: { fontSize: "10px", letterSpacing: "0.1em" }, text: "⌘K" })),
         el("div", { class: "prov-pills", id: "prov-pills", style: { display: "flex", gap: "6px" } })
       );
       loadProviders();
     }
+
+    enterPage();
     return user;
   }
 
@@ -175,7 +386,10 @@
     }
   }
 
-  window.M = { $, $$, el, api, toast, time, date, initials, mountShell, loadProviders, providerLabel };
+  window.M = {
+    $, $$, el, api, toast, time, date, initials, mountShell, loadProviders, providerLabel,
+    countUp, skeleton, enterPage, openPalette, revealOnScroll,
+  };
 })();
 
 // Provider health comes back as {configured, available, reason}. A provider that answers only

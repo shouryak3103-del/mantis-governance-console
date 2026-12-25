@@ -24,10 +24,22 @@ def _secret() -> bytes:
     if SESSION_SECRET:
         return SESSION_SECRET.encode()
     _SECRET_FILE.parent.mkdir(parents=True, exist_ok=True)
-    if not _SECRET_FILE.exists():
-        _SECRET_FILE.write_text(secrets.token_urlsafe(48))
-        _SECRET_FILE.chmod(0o600)
-    return _SECRET_FILE.read_text().strip().encode()
+    # Several server processes may boot together. Excluding each other on create means
+    # exactly one secret is ever written; the rest wait for it instead of racing, which
+    # would otherwise sign cookies with a secret nobody else holds.
+    try:
+        fd = os.open(_SECRET_FILE, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        with os.fdopen(fd, "w") as fh:
+            fh.write(secrets.token_urlsafe(48))
+    for _ in range(100):
+        text = _SECRET_FILE.read_text().strip()
+        if text:
+            return text.encode()
+        time.sleep(0.02)
+    raise RuntimeError(f"session secret at {_SECRET_FILE} is empty")
 
 
 def hash_password(password: str) -> str:

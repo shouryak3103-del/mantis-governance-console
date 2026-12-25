@@ -1,16 +1,27 @@
 /* Dashboard: stats, recent reports, provider state. */
 (function () {
   "use strict";
-  const { el, api, date, $ } = window.M;
+  const { el, api, date, $, countUp, skeleton } = window.M;
 
   const gradeClass = (grade) =>
     ({ A: "ok", B: "ok", C: "medium", D: "high", F: "critical" }[grade] || "info");
 
-  function statTile(label, value, foot, suffix) {
+  function statTile(label, value, foot, options) {
+    const opts = options || {};
+    const num = el("span", { text: "" });
+    const tile = el("div", { class: "stat" },
+      el("div", { class: "stat-label", text: label }),
+      el("div", { class: "stat-value" }, num, opts.suffix ? el("small", { text: opts.suffix }) : null),
+      foot ? el("div", { class: "stat-foot", text: foot }) : null);
+    if (typeof value === "number") countUp(num, value, { decimals: opts.decimals || 0 });
+    else num.textContent = String(value);
+    return tile;
+  }
+
+  function statSkeleton(label) {
     return el("div", { class: "stat" },
       el("div", { class: "stat-label", text: label }),
-      el("div", { class: "stat-value" }, String(value), suffix ? el("small", { text: suffix }) : null),
-      foot ? el("div", { class: "stat-foot", text: foot }) : null);
+      skeleton.num());
   }
 
   async function boot() {
@@ -25,6 +36,11 @@
     const salutation = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
     $("#greeting").textContent = salutation + ", " + (user.name || user.email.split("@")[0]);
 
+    $("#stat-row").replaceChildren(
+      statSkeleton("Assessments"), statSkeleton("Mean risk"),
+      statSkeleton("Highest risk"), statSkeleton("At high risk"));
+    $("#recent").replaceChildren(...skeleton.rows(3));
+
     let stats = { scans: 0, avg_risk: 0, worst: null, critical_targets: 0 };
     try {
       stats = await api("/api/stats");
@@ -34,7 +50,8 @@
 
     $("#stat-row").replaceChildren(
       statTile("Assessments", stats.scans, "Completed runs"),
-      statTile("Mean risk", stats.scans ? stats.avg_risk : "—", "0–100, lower is better"),
+      statTile("Mean risk", stats.scans ? Math.round(stats.avg_risk * 10) / 10 : "—", "0–100, lower is better",
+        { decimals: 1 }),
       statTile("Highest risk", stats.worst ? Math.round(stats.worst.risk_score) : "—",
         stats.worst ? stats.worst.host : "No runs yet"),
       statTile("At high risk", stats.critical_targets, "Score ≥ 60")
@@ -50,7 +67,7 @@
       );
     } else {
       host.replaceChildren(
-        el("table", { class: "table" },
+        el("table", { class: "table rows-in" },
           el("thead", {}, el("tr", {},
             el("th", { text: "When" }), el("th", { text: "Target" }),
             el("th", { text: "Grade" }), el("th", { text: "Risk" }), el("th", { text: "" }))),

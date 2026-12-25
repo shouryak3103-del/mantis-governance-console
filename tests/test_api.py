@@ -337,3 +337,118 @@ def test_every_referenced_asset_exists(signed_in):
     assert len(seen) >= 6, seen
     for asset in sorted(seen):
         assert signed_in.get(asset).status_code == 200, asset
+
+
+# ------------------------------------------------------------- first-run walkthrough
+def test_new_account_has_not_seen_the_walkthrough(client):
+    res = client.post("/api/auth/signup", json=CREDENTIALS)
+    assert res.status_code == 200
+    assert res.json()["user"]["tutorial_seen"] is False
+
+
+def test_tutorial_seen_endpoint_marks_the_account(signed_in):
+    assert signed_in.get("/api/auth/me").json()["user"]["tutorial_seen"] is False
+    res = signed_in.post("/api/auth/tutorial-seen")
+    assert res.status_code == 200
+    assert res.json()["tutorial_seen"] is True
+    assert signed_in.get("/api/auth/me").json()["user"]["tutorial_seen"] is True
+    # second login must not send the user back to the walkthrough
+    signed_in.post("/api/auth/logout")
+    again = signed_in.post("/api/auth/login", json={"email": CREDENTIALS["email"], "password": CREDENTIALS["password"]})
+    assert again.json()["user"]["tutorial_seen"] is True
+
+
+def test_tutorial_seen_requires_a_session(client):
+    assert client.post("/api/auth/tutorial-seen").status_code == 401
+
+
+def test_migration_adds_tutorial_seen_to_a_legacy_database(monkeypatch, tmp_path):
+    import sqlite3
+
+    legacy = tmp_path / "legacy.db"
+    conn = sqlite3.connect(legacy)
+    conn.executescript(
+        """
+        CREATE TABLE users (
+            id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT DEFAULT '',
+            password_hash TEXT NOT NULL, created_at REAL NOT NULL
+        );
+        INSERT INTO users VALUES ('u1','old@example.com','Old','x',1.0);
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setattr(store, "DB_PATH", legacy)
+    store.init_db()
+    store.init_db()  # idempotent
+
+    row = store.get_user("u1")
+    assert row["tutorial_seen"] == 0
+    assert row["email"] == "old@example.com"
+    store.set_tutorial_seen("u1")
+    assert store.get_user("u1")["tutorial_seen"] == 1
+
+
+def test_tutorial_page_has_first_run_hooks(client):
+    """The first-run flow depends on these ids and the welcome parameter."""
+    body = client.get("/tutorial").text
+    for marker in ('id="cta"', 'id="ring"', 'id="welcome-slot"', 'id="foot-note"'):
+        assert marker in body, marker
+    assert "tutorial.js" in body
+
+
+def test_auth_page_wires_the_first_run_redirect(client):
+    script = client.get("/static/js/auth.js").text
+    assert "/tutorial?welcome=1" in script
+    assert "tutorial_seen" in script
+
+
+# ---------------------------------------------------------------- source bundle
+def test_bundle_requires_a_session(client):
+    res = client.get("/api/bundle")
+    assert res.status_code == 401
+
+
+def test_bundle_is_a_zip_of_the_app_without_secrets(signed_in):
+    import io
+    import re
+    import zipfile
+
+    res = signed_in.get("/api/bundle")
+    assert res.status_code == 200
+    assert res.headers["content-type"] == "application/zip"
+    assert "attachment" in res.headers["content-disposition"]
+
+    archive = zipfile.ZipFile(io.BytesIO(res.content))
+    names = archive.namelist()
+    assert any(n.endswith("app/main.py") for n in names)
+    assert any(n.endswith("tests/test_api.py") for n in names)
+
+    joined = "\n".join(names)
+    assert ".env" not in [n.split("/")[-1] for n in names]
+    assert not any("/data/" in n for n in names)
+    assert not any("__pycache__" in n or n.endswith(".pyc") for n in names)
+    assert ".venv" not in joined
+
+    body = b"".join(archive.read(n) for n in names).decode("utf-8", "ignore")
+    # Match real key material, not the prefixes: this test file ships inside the bundle,
+    # so a bare `gsk_` check would match its own pattern and always fail.
+    assert not re.search(r"gsk_[A-Za-z0-9]{40,}", body)
+    assert not re.search(r"sk-or-v1-[a-f0-9]{32,}", body)
+    assert not re.search(r"AQ\.[A-Za-z0-9_-]{30,}", body)
+
+
+def test_share_link_downloads_without_a_session(client):
+    from app.main import bundle_token
+
+    res = client.get(f"/dl/{bundle_token()}")
+    assert res.status_code == 200
+    assert res.headers["content-type"] == "application/zip"
+    assert "attachment" in res.headers["content-disposition"]
+    assert res.content[:2] == b"PK"
+
+
+def test_share_link_rejects_a_wrong_token(client):
+    assert client.get("/dl/not-the-token").status_code == 404
+    assert client.get("/dl/").status_code in (404, 405)

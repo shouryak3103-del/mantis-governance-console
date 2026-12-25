@@ -6,7 +6,7 @@
 <title>MANTIS — AI governance and offensive security</title>
 <meta name="description" content="MANTIS probes your public attack surface, then puts the evidence in front of five independent models. Every finding is traceable." />
 <link rel="icon" href="/static/img/logo.svg" />
-<link rel="stylesheet" href="/static/css/mantis.css?v=3" />
+<link rel="stylesheet" href="/static/css/mantis.css?v=5" />
 </head>
 <body>
 
@@ -57,12 +57,12 @@
   <div class="ticker-track" id="ticker"></div>
 </div>
 
-<section class="section" id="method">
+<section class="section reveal" id="method">
   <div class="section-head">
     <div class="eyebrow">01 — Method</div>
     <h2>Three moves, no theatre.</h2>
   </div>
-  <div class="steps">
+  <div class="steps enter-stagger">
     <div class="step">
       <div class="step-num">01</div>
       <h3>Collect</h3>
@@ -87,12 +87,12 @@
   </div>
 </section>
 
-<section class="section" id="evidence">
+<section class="section reveal" id="evidence">
   <div class="section-head">
     <div class="eyebrow">02 — Evidence</div>
     <h2>What gets measured.</h2>
   </div>
-  <div class="evidence-grid">
+  <div class="evidence-grid enter-stagger">
     <div class="evidence-card"><div class="k">Transport</div><div class="v">TLS posture</div><div class="d">Certificate chain, expiry, negotiated version, downgrade exposure.</div></div>
     <div class="evidence-card"><div class="k">Identity</div><div class="v">Email authentication</div><div class="d">SPF, DKIM selectors, DMARC policy and alignment.</div></div>
     <div class="evidence-card"><div class="k">Surface</div><div class="v">Security headers</div><div class="d">CSP, HSTS, frame and content-type protections, referrer policy.</div></div>
@@ -104,7 +104,7 @@
   </div>
 </section>
 
-<section class="section" id="providers">
+<section class="section reveal" id="providers">
   <div class="section-head">
     <div class="eyebrow">03 — Providers</div>
     <h2>The panel is whatever is genuinely reachable.</h2>
@@ -120,7 +120,7 @@
   </p>
 </section>
 
-<section class="section">
+<section class="section reveal">
   <div class="section-head">
     <div class="eyebrow">04 — Lenses</div>
     <h2>Five ways to look at the same system.</h2>
@@ -128,7 +128,7 @@
   <div class="grid cols-3" id="lens-grid"></div>
 </section>
 
-<section class="cta-band">
+<section class="cta-band reveal">
   <h2>Point it at a domain. Get an answer you can <span class="lime">defend</span>.</h2>
   <div style="display:flex;gap:12px;flex-wrap:wrap">
     <a class="btn btn-lime" href="/signup">Create an account</a>
@@ -146,7 +146,7 @@
   <span id="build-stamp">v2.0</span>
 </footer>
 
-<script src="/static/js/shell.js?v=3"></script>
-<script src="/static/js/landing.js?v=3"></script>
+<script src="/static/js/shell.js?v=5"></script>
+<script src="/static/js/landing.js?v=5"></script>
 </body>
 </html>

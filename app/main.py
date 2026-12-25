@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import json
 import time
 from contextlib import asynccontextmanager
@@ -12,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Stre
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, store
+from . import auth, bundle, store
 from .config import (
     APP_NAME,
     DEMO_EMAIL,
@@ -46,11 +48,21 @@ def _seed_demo_user() -> None:
     )
 
 
+def bundle_token() -> str:
+    """Stable share link for the source bundle, derived from the signing secret.
+
+    Unguessable without the secret, survives restarts, and rotating
+    data/.session_secret revokes every link already handed out.
+    """
+    return hmac.new(auth._secret(), b"mantis-bundle-download", hashlib.sha256).hexdigest()[:32]
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     store.init_db()
     _seed_demo_user()
     store.audit("system", "startup", detail=f"{APP_NAME} started")
+    print(f"[bundle] shareable download: /dl/{bundle_token()}", flush=True)
     yield
     await llm.aclose()
 
@@ -232,6 +244,13 @@ async def me(user: dict = Depends(auth.require_user)):
     return {"user": _public_user(user)}
 
 
+@app.post("/api/auth/tutorial-seen")
+async def tutorial_seen(user: dict = Depends(auth.require_user)):
+    """Mark the first-run walkthrough as watched so it does not replay on every sign-in."""
+    store.set_tutorial_seen(user["id"])
+    return {"ok": True, "tutorial_seen": True}
+
+
 def _set_session(response: Response, token: str, request: Request) -> None:
     response.set_cookie(
         SESSION_COOKIE,
@@ -245,7 +264,12 @@ def _set_session(response: Response, token: str, request: Request) -> None:
 
 
 def _public_user(user: dict) -> dict:
-    return {"id": user["id"], "email": user["email"], "name": user.get("name") or ""}
+    return {
+        "id": user["id"],
+        "email": user["email"],
+        "name": user.get("name") or "",
+        "tutorial_seen": bool(user.get("tutorial_seen")),
+    }
 
 
 # ------------------------------------------------------------------------------- api
@@ -262,6 +286,38 @@ async def health():
             for l in LENSES
         ],
     }
+
+
+@app.get("/api/bundle")
+async def source_bundle(user: dict = Depends(auth.require_user)):
+    """The source tree as a zip, rebuilt per request so it always matches what is running."""
+    payload, count = bundle.build_bundle()
+    store.audit(user["email"], "bundle_downloaded", detail=f"files={count}")
+    return Response(
+        content=payload,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": 'attachment; filename="mantis-governance-console.zip"',
+            "X-Bundle-Files": str(count),
+        },
+    )
+
+
+@app.get("/dl/{token}")
+async def shared_bundle(token: str):
+    """No-session download for handing the source to someone without an account."""
+    if not hmac.compare_digest(token, bundle_token()):
+        raise HTTPException(status_code=404, detail="Not found")
+    payload, count = bundle.build_bundle()
+    store.audit("share-link", "bundle_downloaded", detail=f"files={count}")
+    return Response(
+        content=payload,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": 'attachment; filename="mantis-governance-console.zip"',
+            "X-Bundle-Files": str(count),
+        },
+    )
 
 
 @app.get("/api/stats")

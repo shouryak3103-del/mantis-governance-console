@@ -161,13 +161,15 @@
         stateTag.textContent = "complete";
         stateTag.className = "tag ok";
         setProgress(1, 1);
-        window.setTimeout(() => { location.href = "/app/verdict?id=" + event.scan_id; }, 700);
+        window.M.toast("Report ready — opening it", "ok");
+        window.setTimeout(() => { location.href = "/app/verdict?id=" + event.scan_id; }, 900);
         break;
 
       case "error":
         line([["bad", event.message]]);
         stateTag.textContent = "failed";
         stateTag.className = "tag bad";
+        window.M.toast(event.message || "The assessment failed.", "bad");
         break;
 
       case "done":

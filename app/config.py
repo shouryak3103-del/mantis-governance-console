@@ -62,12 +62,12 @@ OPENROUTER_PAID: list[ModelSpec] = [
 
 # --- Groq -------------------------------------------------------------------------
 # OpenAI-compatible endpoint. Needs GROQ_API_KEY; models are probed before seating.
+# Only IDs the key actually serves. Groq rotates its catalogue, so this list is probed
+# against /models at runtime; anything retired here shows up as a rejection, never a guess.
 GROQ_MODELS: list[ModelSpec] = [
-    ModelSpec("moonshotai/kimi-k2-instruct-0905", "groq", "Kimi K2", "Moonshot", "flagship", 262_144),
     ModelSpec("openai/gpt-oss-120b", "groq", "GPT-OSS 120B", "OpenAI", "flagship", 131_072),
-    ModelSpec("llama-3.3-70b-versatile", "groq", "Llama 3.3 70B", "Meta", "flagship", 131_072),
-    ModelSpec("qwen/qwen3-32b", "groq", "Qwen3 32B", "Alibaba", "fast", 131_072),
-    ModelSpec("llama-3.1-8b-instant", "groq", "Llama 3.1 8B", "Meta", "fast", 131_072),
+    ModelSpec("qwen/qwen3.8-27b", "groq", "Qwen 3.8 27B", "Alibaba", "flagship", 131_072),
+    ModelSpec("openai/gpt-oss-20b", "groq", "GPT-OSS 20B", "OpenAI", "fast", 131_072),
 ]
 
 # --- Google Gemini (direct) -------------------------------------------------------
@@ -93,7 +93,7 @@ COUNCIL_ORDER: dict[str, list[ModelSpec]] = {
 
 REVIEWER_ORDER: dict[str, list[ModelSpec]] = {
     "openrouter": OPENROUTER_PAID + OPENROUTER_FREE,
-    "groq": GROQ_MODELS[2:],
+    "groq": GROQ_MODELS[1:],
     "gemini": GEMINI_MODELS[3:],
 }
 

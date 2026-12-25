@@ -225,4 +225,6 @@
 
   renderProviders();
   renderLenses();
+
+  window.M.revealOnScroll();
 })();

@@ -122,3 +122,74 @@ the proxy answered 404 for every page — which looks exactly like broken routin
 Also fixed: unknown paths now return a real 404 page (`app/static/404.html`) instead of a silent redirect
 to the landing page, and `tests/test_api.py` crawls every page and asserts every referenced `/static/`
 asset returns 200.
+
+## UI pass (session 5)
+
+Design rules the frontend now follows — keep them if you touch the CSS:
+
+- One motion vocabulary: `--ease`, `--t-fast/mid/slow`, `rise-in` keyframes. New surfaces use `.enter`,
+  `.enter-stagger` (children cascade, delays capped at 10) or `.rows-in` (table bodies). Do not invent
+  new durations per component.
+- `enterPage()` runs once per page from `mountShell()`; it is idempotent via `dataset.entered`.
+- Loading states are skeletons (`skeleton.line/num/row`), never blank panels or spinners.
+- `countUp()` skips animation under reduced motion, for non-finite targets, and for zero.
+- Toasts go through the `.toasts` stack (max 4, auto-dismiss 3.8s, manual close).
+
+Frontend bug found and fixed while testing: the command palette re-rendered the list on `mouseenter`,
+which detached the node under the pointer and swallowed the click. Highlight changes now use
+`syncActive()`, which toggles classes in place. Regression guard: `test_tutorial_page_has_first_run_hooks`
+plus the asset crawl test.
+
+First-run flow: `store._migrate()` adds `users.tutorial_seen` on boot (idempotent, tested against a
+legacy schema). Sign-in/sign-up returns it, `auth.js` routes to `/tutorial?welcome=1` when false, and the
+walkthrough POSTs `/api/auth/tutorial-seen` before entering the console.
+
+## Provider credentials (session 6)
+
+All three keys live in `.env` (never committed): `PORT=12000`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY`,
+`GROQ_API_KEY`. `PORT` is pinned because the public URL maps to 12000 — without it `run.sh` defaults to
+8000 and the proxy returns 404/502 for every page.
+
+Groq's catalogue rotates. `config.GROQ_MODELS` must only list IDs the key serves; verify with
+`GET https://api.groq.com/openai/v1/models` before editing. The current key serves 11 models, of which
+only three are useful for review work (GPT-OSS 120B, Qwen 3.8 27B, GPT-OSS 20B). The rest are audio
+(whisper) or 512–4096-token classifiers. GPT-OSS models need large `max_tokens` — with a 40-token budget
+they return `json_validation_failed` because reasoning tokens consume the budget first.
+
+Live full-depth run verified end to end after wiring Groq: 5 seats (2 Groq, 2 Gemini, 1 OpenRouter),
+50 passes, 5 reviews, verdict + ranked plan, saved scan `6b94cbceb3dc4361`. OpenRouter free seats and the
+Gemini safeguard agent correctly reported quota/provider errors instead of inventing output.
+
+## Serving / 502s (session 7)
+
+`supervise.sh` owns the server now. It holds `/tmp/mantis-supervisor.lock` (flock, one instance only),
+runs one `run.sh` per port in `MANTIS_PORTS` (default `12000 12001`) in a restart loop, and is meant to be
+started as `setsid nohup ./supervise.sh >> /workspace/mantis.log 2>&1 &`. Both published hosts
+(work-1 -> 12000, work-2 -> 12001) serve from the same process pair; if only 12000 listens, work-2
+returns 502.
+
+Root cause of the outage: the server was started as a plain background job of an interactive shell.
+When that session was cleaned up the process died, nothing restarted it, and the proxy answered 502 with
+an empty log — no traceback, which is the signature of a killed process rather than a crash. Verify with
+`ss -ltn | grep 1200` and `pgrep -af uvicorn`, not by reading app logs alone.
+
+`run.sh` gives an explicitly exported `PORT` precedence over `.env` (`PORT_OVERRIDE`), otherwise the
+second instance silently retries the first instance's port forever with `address already in use`.
+
+Sessions are stateless HMAC cookies signed with `data/.session_secret`, so restarts do not sign users
+out — verified across a SIGKILL with the same cookie jar on both ports. The one caveat is first boot:
+two processes racing on a missing `.session_secret` can clobber each other's secret, which invalidates
+every issued cookie.
+
+## Source download links (session 8)
+
+`GET /api/bundle` requires a session; `GET /dl/<token>` does not. The token is
+`hmac(sha256, session_secret, "mantis-bundle-download")[:32]`, so it is stable across restarts and
+revocable by rotating `data/.session_secret`. Both build the zip from disk per request via
+`app/bundle.py`, which excludes `data/`, `.env`, `.venv`, `__pycache__` and `*.pyc`.
+
+Handing a user a bare `/api/bundle` URL looks broken to them: it returns 401 JSON in the browser,
+not a download. Use `/dl/<token>` when the recipient is not signed in.
+
+Verified: Chrome downloaded the archive from the public URL (59 files, valid zip); both published
+hosts return 200 for the share link with no cookies.
