@@ -202,6 +202,15 @@ USER_AGENT = "MANTIS-Governance-Scanner/2.0 (+authorized-security-assessment)"
 SESSION_COOKIE = "mantis_session"
 SESSION_TTL = float(os.environ.get("MANTIS_SESSION_TTL", str(60 * 60 * 12)))
 SESSION_SECRET = os.environ.get("MANTIS_SESSION_SECRET", "")
+# --- Sentinel: continuous monitoring and alert delivery ---------------------------
+# Shared secret the scheduled workflow presents to /api/sentinel/tick. Without it the
+# endpoint refuses to run, so a stranger cannot use the app as a scan engine.
+CRON_SECRET = os.environ.get("MANTIS_CRON_SECRET", "")
+RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
+ALERT_FROM = os.environ.get("MANTIS_ALERT_FROM", "MANTIS Sentinel <onboarding@resend.dev>")
+# Never let a monitor point the scanner at internal infrastructure or a protected host.
+MONITOR_MIN_CADENCE = int(os.environ.get("MANTIS_MONITOR_MIN_CADENCE", "15"))
+
 SEED_DEMO = os.environ.get("MANTIS_SEED_DEMO", "1").strip().lower() not in ("0", "false", "no", "off")
 DEMO_EMAIL = "demo@mantis.dev"
 DEMO_PASSWORD = "mantis-demo"

@@ -1,0 +1,34 @@
+name: Sentinel tick
+
+# Re-runs every monitor that is due, diffs the result and pushes alerts.
+# Vercel's own cron cannot run often enough on a hobby plan, so GitHub drives it.
+on:
+  schedule:
+    - cron: "*/20 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: sentinel-tick
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run due monitors
+        env:
+          APP_URL: ${{ secrets.MANTIS_APP_URL }}
+          CRON_SECRET: ${{ secrets.MANTIS_CRON_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${APP_URL:-}" ] || [ -z "${CRON_SECRET:-}" ]; then
+            echo "MANTIS_APP_URL or MANTIS_CRON_SECRET is missing" >&2
+            exit 1
+          fi
+          code=$(curl -sS --max-time 120 -o /tmp/tick.json -w "%{http_code}" \
+            -X POST "$APP_URL/api/sentinel/tick" \
+            -H "x-mantis-cron: $CRON_SECRET")
+          echo "HTTP $code"
+          cat /tmp/tick.json
+          # 401/503 mean the shared secret is wrong or unset - fail loudly.
+          if [ "$code" -ge 400 ]; then exit 1; fi

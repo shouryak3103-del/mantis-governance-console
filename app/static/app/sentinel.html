@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Sentinel — MANTIS</title>
+<link rel="icon" href="/static/img/logo.svg" />
+<link rel="stylesheet" href="/static/css/mantis.css?v=5" />
+</head>
+<body>
+<div class="shell">
+  <aside id="shell-sidebar"></aside>
+  <div class="main">
+    <header id="shell-topbar"></header>
+    <div class="content">
+      <div class="page-head">
+        <div>
+          <div class="eyebrow">Continuous defence</div>
+          <h2>Sentinel</h2>
+        </div>
+        <div class="spacer"></div>
+        <span class="tag info" id="live-pill" title="Auto-refreshing">● live</span>
+        <button class="btn btn-lime" id="add-toggle">Monitor a company</button>
+      </div>
+
+      <div class="panel" id="add-panel" hidden>
+        <div class="panel-body">
+          <div class="eyebrow" style="margin-bottom:12px">New monitor</div>
+          <form id="monitor-form" class="grid" style="display:grid;gap:14px">
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px">
+              <label class="small">Company or domain
+                <input class="input" id="m-target" placeholder="acme.com" required autocomplete="off" />
+              </label>
+              <label class="small">Organisation label
+                <input class="input" id="m-company" placeholder="Acme Ltd" autocomplete="off" />
+              </label>
+              <label class="small">Check every
+                <select class="input" id="m-cadence">
+                  <option value="60">Hourly</option>
+                  <option value="360">Every 6 hours</option>
+                  <option value="720">Every 12 hours</option>
+                  <option value="1440" selected>Daily</option>
+                  <option value="10080">Weekly</option>
+                </select>
+              </label>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px">
+              <label class="small">Alert email (optional)
+                <input class="input" id="m-email" type="email" placeholder="security@acme.com" autocomplete="off" />
+              </label>
+              <label class="small">Webhook URL (optional, real-time push)
+                <input class="input" id="m-webhook" placeholder="https://acme.com/hooks/mantis" autocomplete="off" />
+              </label>
+            </div>
+            <label class="small" style="display:flex;gap:9px;align-items:flex-start;line-height:1.5">
+              <input type="checkbox" id="m-auth" style="margin-top:3px" />
+              <span>I confirm I am authorised to monitor this target. Sentinel runs the same
+              read-only checks as an assessment and will not probe infrastructure I do not control.</span>
+            </label>
+            <div class="row" style="display:flex;gap:10px;align-items:center">
+              <button class="btn btn-lime" id="m-submit" type="submit">Start monitoring</button>
+              <span class="small faint" id="m-status"></span>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <div class="stats-row" id="sentinel-stats" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px"></div>
+
+      <div class="panel" style="margin-bottom:16px">
+        <div class="panel-body tight">
+          <div class="eyebrow" style="padding:12px 14px 4px">Watched companies</div>
+          <div id="monitors"><div class="empty">Loading…</div></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-body tight">
+          <div class="eyebrow" style="padding:12px 14px 4px;display:flex;align-items:center;gap:10px">
+            Alert feed
+            <span class="spacer" style="flex:1"></span>
+            <label class="small faint" style="display:flex;gap:6px;align-items:center;font-weight:400">
+              <input type="checkbox" id="only-open" /> unacknowledged only
+            </label>
+          </div>
+          <div id="alerts"><div class="empty">Loading…</div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="/static/js/shell.js?v=6"></script>
+<script src="/static/js/sentinel.js?v=1"></script>
+</body>
+</html>

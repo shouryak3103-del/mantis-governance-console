@@ -14,9 +14,11 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Stre
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, bundle, store
+from . import auth, bundle, sentinel, store
 from .config import (
     APP_NAME,
+    CRON_SECRET,
+    MONITOR_MIN_CADENCE,
     DEMO_EMAIL,
     DEMO_PASSWORD,
     LENSES,
@@ -112,6 +114,18 @@ class ScanRequest(BaseModel):
     depth: str = Field("full", pattern="^(full|fast)$")
 
 
+class MonitorRequest(BaseModel):
+    """A company under continuous watch."""
+
+    target: str = Field(..., max_length=253)
+    company: str = Field("", max_length=120)
+    cadence_minutes: int = Field(1440, ge=1, le=10080)
+    authorized: bool = False
+    webhook_url: str = Field("", max_length=500)
+    alert_email: str = Field("", max_length=200)
+    note: str = Field("", max_length=500)
+
+
 # ---------------------------------------------------------------------------- pages
 def _page(name: str) -> FileResponse:
     return FileResponse(STATIC / name, headers={"Cache-Control": "no-store"})
@@ -150,6 +164,7 @@ APP_PAGES = {
     "/app/history": "app/history.html",
     "/app/audit": "app/audit.html",
     "/app/settings": "app/settings.html",
+    "/app/sentinel": "app/sentinel.html",
 }
 
 
@@ -442,6 +457,138 @@ async def scan(req: ScanRequest, request: Request, user: dict = Depends(auth.req
 
     return StreamingResponse(stream(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# -------------------------------------------------------------------------- sentinel
+@app.get("/api/sentinel/summary")
+async def sentinel_summary(user: dict = Depends(auth.require_user)):
+    return store.sentinel_summary(user["id"])
+
+
+@app.get("/api/monitors")
+async def list_monitors(user: dict = Depends(auth.require_user)):
+    monitors = store.list_monitors(user["id"])
+    for monitor in monitors:
+        run = store.last_run(monitor["id"])
+        monitor["last_drift"] = (run or {}).get("drift") or {}
+        monitor["last_run_id"] = (run or {}).get("id")
+    return {"monitors": monitors}
+
+
+@app.post("/api/monitors")
+async def create_monitor(req: MonitorRequest, user: dict = Depends(auth.require_user)):
+    host, error = engine.validate_target(req.target)
+    if error:
+        raise HTTPException(status_code=400, detail=error)
+    if not req.authorized:
+        raise HTTPException(
+            status_code=403,
+            detail="Continuous monitoring needs the same authorisation as a scan. "
+                   "Confirm you are authorised to assess this target.",
+        )
+    try:
+        await net.ensure_public_host(host)
+    except net.TargetNotAllowed as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if req.webhook_url and not req.webhook_url.startswith(("https://", "http://")):
+        raise HTTPException(status_code=400, detail="Webhook URL must be an http(s) address.")
+    if req.alert_email and "@" not in req.alert_email:
+        raise HTTPException(status_code=400, detail="Enter a valid alert email address.")
+    if req.cadence_minutes < MONITOR_MIN_CADENCE:
+        raise HTTPException(
+            status_code=400,
+            detail=f"The shortest supported cadence is {MONITOR_MIN_CADENCE} minutes.",
+        )
+
+    monitor = store.create_monitor(
+        user["id"], host, req.company, req.cadence_minutes,
+        webhook_url=req.webhook_url, alert_email=req.alert_email, note=req.note,
+    )
+    store.audit(user["email"], "monitor_created", target=host,
+                detail=f"cadence={req.cadence_minutes}m webhook={bool(req.webhook_url)} "
+                       f"email={bool(req.alert_email)}")
+    # Establish the baseline immediately so the first real tick has something to diff.
+    first = await sentinel.run_monitor(monitor, actor=user["email"])
+    monitor = store.get_monitor(monitor["id"]) or monitor
+    monitor["last_drift"] = first.get("drift") or {}
+    return {"monitor": monitor, "baseline": first}
+
+
+@app.post("/api/monitors/{monitor_id}/run")
+async def run_monitor_now(monitor_id: str, user: dict = Depends(auth.require_user)):
+    monitor = store.get_monitor(monitor_id)
+    if not monitor or monitor["owner_id"] != user["id"]:
+        raise HTTPException(status_code=404, detail="Monitor not found")
+    result = await sentinel.run_monitor(monitor, actor=user["email"])
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("error") or "Run failed")
+    return result
+
+
+@app.post("/api/monitors/{monitor_id}/toggle")
+async def toggle_monitor(monitor_id: str, user: dict = Depends(auth.require_user)):
+    monitor = store.get_monitor(monitor_id)
+    if not monitor or monitor["owner_id"] != user["id"]:
+        raise HTTPException(status_code=404, detail="Monitor not found")
+    enabled = not bool(monitor["enabled"])
+    store.set_monitor_enabled(monitor_id, user["id"], enabled)
+    store.audit(user["email"], "monitor_toggled", target=monitor["host"],
+                detail="enabled" if enabled else "paused")
+    return {"ok": True, "enabled": enabled}
+
+
+@app.delete("/api/monitors/{monitor_id}")
+async def remove_monitor(monitor_id: str, user: dict = Depends(auth.require_user)):
+    monitor = store.get_monitor(monitor_id)
+    if not monitor or monitor["owner_id"] != user["id"]:
+        raise HTTPException(status_code=404, detail="Monitor not found")
+    if not store.delete_monitor(monitor_id, user["id"]):
+        raise HTTPException(status_code=404, detail="Monitor not found")
+    store.audit(user["email"], "monitor_deleted", target=monitor["host"])
+    return {"ok": True}
+
+
+@app.get("/api/monitors/{monitor_id}/runs")
+async def monitor_history(monitor_id: str, limit: int = 20,
+                          user: dict = Depends(auth.require_user)):
+    monitor = store.get_monitor(monitor_id)
+    if not monitor or monitor["owner_id"] != user["id"]:
+        raise HTTPException(status_code=404, detail="Monitor not found")
+    return {"runs": store.monitor_runs(monitor_id, max(1, min(limit, 100)))}
+
+
+@app.get("/api/alerts")
+async def alerts(limit: int = 50, since: float = 0.0, only_open: bool = False,
+                 user: dict = Depends(auth.require_user)):
+    items = store.list_alerts(user["id"], max(1, min(limit, 200)), since, only_open)
+    return {"alerts": items, "server_time": time.time()}
+
+
+@app.post("/api/alerts/{alert_id}/ack")
+async def acknowledge(alert_id: str, user: dict = Depends(auth.require_user)):
+    if not store.acknowledge_alert(alert_id, user["id"]):
+        raise HTTPException(status_code=404, detail="Alert not found")
+    return {"ok": True}
+
+
+@app.post("/api/sentinel/tick")
+async def sentinel_tick(request: Request):
+    """Run due monitors. Called by the scheduled workflow, never by a browser.
+
+    Guarded by a shared secret so the console cannot be turned into an open scanner.
+    """
+    if not CRON_SECRET:
+        raise HTTPException(
+            status_code=503,
+            detail="Monitoring schedule is not configured: set MANTIS_CRON_SECRET.",
+        )
+    supplied = request.headers.get("x-mantis-cron") or ""
+    if not hmac.compare_digest(supplied, CRON_SECRET):
+        raise HTTPException(status_code=401, detail="Invalid scheduler credentials.")
+    result = await sentinel.tick(limit=5)
+    store.audit("scheduler", "sentinel_tick", detail=json.dumps(
+        {k: v for k, v in result.items() if k != "monitors"}))
+    return result
 
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")

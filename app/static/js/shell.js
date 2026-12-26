@@ -134,6 +134,7 @@
   const COMMANDS = [
     { label: "Overview", hint: "Console", href: "/app" },
     { label: "New assessment", hint: "Run a scan", href: "/app/scan" },
+    { label: "Sentinel", hint: "Monitor companies", href: "/app/sentinel" },
     { label: "Reports", hint: "Archive", href: "/app/history" },
     { label: "Audit log", hint: "Activity", href: "/app/audit" },
     { label: "Settings", hint: "Account", href: "/app/settings" },
@@ -277,6 +278,7 @@
   const NAV = [
     { href: "/app", label: "Overview", icon: "M3 12h4l3-7 4 14 3-7h4" },
     { href: "/app/scan", label: "New assessment", icon: "M12 3v18M3 12h18" },
+    { href: "/app/sentinel", label: "Sentinel", icon: "M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z" },
     { href: "/app/history", label: "Reports", icon: "M4 5h16M4 12h16M4 19h10" },
     { href: "/app/audit", label: "Audit log", icon: "M5 4h14v16l-7-4-7 4z" },
     { href: "/app/settings", label: "Settings", icon: "M12 15a3 3 0 100-6 3 3 0 000 6zM4 12h2m12 0h2M12 4v2m0 12v2" },

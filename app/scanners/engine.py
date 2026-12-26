@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 import httpx
 
 from ..config import HTTP_TIMEOUT, PROTECTED_DOMAINS, PROTECTED_TLDS, USER_AGENT
-from . import cves, exposure, net
+from . import cves, deep, exposure, net
 
 SEVERITY_WEIGHT = {"critical": 26.0, "high": 12.0, "medium": 5.0, "low": 1.5, "info": 0.0}
 SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
@@ -59,6 +59,7 @@ class ScanEvidence:
     methods: list = field(default_factory=list)
     subdomains: list = field(default_factory=list)
     ai_surface: list = field(default_factory=list)
+    deep: dict = field(default_factory=dict)
     findings: list = field(default_factory=list)
     scores: dict = field(default_factory=dict)
     errors: list = field(default_factory=list)
@@ -194,7 +195,24 @@ async def scan(host: str) -> ScanEvidence:
     vulns = await cves.lookup(packages)
     ev.cves = [asdict(v) for v in vulns]
 
-    ev.findings = _dedupe_ids([asdict(f) for f in build_findings(ev)])
+    # Deep probes need the subdomain and nameserver lists, so they run last.
+    try:
+        deep_report = await deep.collect(
+            host,
+            subdomains=ev.subdomains,
+            nameservers=(ev.dns or {}).get("ns", []),
+            cookies=(ev.http or {}).get("cookies", []),
+        )
+        ev.deep = deep_report.to_dict()
+        ev.errors.extend(deep_report.errors)
+    except Exception as exc:  # noqa: BLE001 - deep checks must never fail a scan
+        ev.errors.append(f"Deep probes failed: {type(exc).__name__}: {exc}")
+        deep_report = None
+
+    findings = [asdict(f) for f in build_findings(ev)]
+    if deep_report is not None:
+        findings.extend(deep.build_findings(deep_report))
+    ev.findings = _dedupe_ids(findings)
     ev.scores = score(ev.findings)
     ev.duration_ms = int((datetime.now(timezone.utc) - started).total_seconds() * 1000)
     return ev
