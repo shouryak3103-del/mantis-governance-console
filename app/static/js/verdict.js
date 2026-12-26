@@ -167,7 +167,7 @@
         ? el("span", { class: "tag", text: "AGREEMENT " + Math.round(consensus.agreement * 100) + "%" })
         : null,
       verdict.scanner_only ? el("span", { class: "tag medium", text: "SCANNER ONLY" }) : null,
-      verdict.degraded ? el("span", { class: "tag medium", text: "DEGRADED · SYNTHESIS FAILED" }) : null,
+      verdict.degraded && !verdict.scanner_only ? el("span", { class: "tag medium", text: "DEGRADED · SYNTHESIS FAILED" }) : null,
       (council.roster || []).length ? el("span", { class: "tag", text: (council.roster || []).length + " MODELS" }) : null,
     ].filter(Boolean);
     $("#r-meta").replaceChildren(...meta);

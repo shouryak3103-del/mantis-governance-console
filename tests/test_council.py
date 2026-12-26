@@ -113,6 +113,7 @@ async def _noop(_event):
 @pytest.mark.asyncio
 async def test_full_pipeline_produces_a_verdict(monkeypatch):
     _wire(monkeypatch)
+    monkeypatch.setattr(council, "COUNCIL_MODE", "full")
     report = await council.run_council(_evidence(), _noop)
     assert report["verdict"]["headline"] == "Fix headers first"
     assert report["coverage"]["models_reviewed"] == 1
@@ -125,6 +126,7 @@ async def test_full_pipeline_produces_a_verdict(monkeypatch):
 async def test_safeguard_failure_is_preserved_in_coverage(monkeypatch):
     """The coverage dict used to be overwritten wholesale, losing safeguard_failed."""
     _wire(monkeypatch, safeguard_error=True)
+    monkeypatch.setattr(council, "COUNCIL_MODE", "full")
     report = await council.run_council(_evidence(), _noop)
     assert report["coverage"].get("safeguard_failed") is True
     assert report["coverage"]["safeguard"] is False
@@ -169,9 +171,14 @@ async def test_no_live_model_never_fabricates_a_review(monkeypatch):
 
     monkeypatch.setattr(council, "resolve_roster", empty_resolve)
     report = await council.run_council(_evidence(), _noop)
+    # No AI review is invented...
     assert report["reviews"] == []
-    assert report["verdict"]["unavailable"] is True
-    assert report["verdict"]["confidence"] == 0.0
+    assert report["coverage"]["models_reviewed"] == 0
+    # ...but the assessment still ships a measured, clearly-labelled verdict.
+    assert report["verdict"]["scanner_only"] is True
+    assert report["verdict"]["degraded"] is True
+    assert report["verdict"]["priorities"], "scanner priorities must survive"
+    assert 0.0 < report["verdict"]["confidence"] <= 1.0
 
 
 # ------------------------------------------------- finding corroboration clustering
@@ -240,3 +247,91 @@ def test_fallback_risk_score_never_contradicts_the_headline():
     verdict = council._fallback_verdict([], consensus, ev, "model down")
     assert verdict["overall_risk"] == "high"
     assert verdict["risk_score"] >= 65.0
+
+
+# --------------------------------------------------------------- lean mode + fallback
+@pytest.mark.asyncio
+async def test_lean_mode_costs_one_call_per_model(monkeypatch):
+    """The default mode must not spend five lens passes per model."""
+    _wire(monkeypatch)
+    monkeypatch.setattr(council, "COUNCIL_MODE", "lean")
+    stub = council._ask_json
+    calls: list[str] = []
+
+    async def counting(spec, system, user, **kwargs):
+        calls.append(spec.id)
+        return await stub(spec, system, user, **kwargs)
+
+    monkeypatch.setattr(council, "_ask_json", counting)
+    report = await council.run_council(_evidence(), _noop)
+
+    # one combined review + one synthesis
+    assert len(calls) == 2, calls
+    assert report["coverage"]["mode"] == "lean"
+    assert report["coverage"]["models_reviewed"] == 1
+    assert report["verdict"]["headline"] == "Fix headers first"
+    # peer review and the separate safeguard agent are full-mode extras
+    assert report["peer"] == []
+    assert report["safeguard"] == {}
+
+
+@pytest.mark.asyncio
+async def test_dead_model_is_replaced_by_a_spare(monkeypatch):
+    """A failing model must be substituted, not left as a hole in the panel."""
+    async def fail_first(spec, system, user, **kwargs):
+        if spec.id == "stub-1":
+            raise ProviderError("model down", provider="gemini", model=spec.id)
+        return dict(REVIEW_JSON), 12
+
+    monkeypatch.setattr(council, "_ask_json", fail_first)
+    report = council.CouncilReport()
+    review = await council._run_with_fallback(SPEC, [SPEC2], "brief", report, _noop, True)
+
+    assert review is not None
+    assert review["model"] == "stub-2"
+    assert report.substitutions == [{"from": "stub-1", "to": "stub-2"}]
+    # the failed attempt is recorded, not hidden
+    assert any(not p["ok"] for p in report.passes)
+
+
+@pytest.mark.asyncio
+async def test_lean_pass_returns_a_full_review(monkeypatch):
+    async def ok(spec, system, user, **kwargs):
+        return dict(REVIEW_JSON), 9
+
+    monkeypatch.setattr(council, "_ask_json", ok)
+    report = council.CouncilReport()
+    review = await council._run_model_lean(SPEC, "brief", report, _noop)
+
+    assert review["summary"] == REVIEW_JSON["summary"]
+    assert review["lens_passes"] == 1
+    assert review["provider"] == SPEC.provider
+    assert report.passes == [{"model": "stub-1", "lens": "all", "ok": True,
+                             "latency_ms": 9, "error": ""}]
+
+
+@pytest.mark.asyncio
+async def test_council_never_raises_even_on_an_unexpected_bug(monkeypatch):
+    """The wrapper is the promise that an assessment never dead-ends."""
+    async def boom(*args, **kwargs):
+        raise RuntimeError("unexpected internal failure")
+
+    monkeypatch.setattr(council, "_run_council", boom)
+    report = await council.run_council(_evidence(), _noop)
+
+    assert report["verdict"]["scanner_only"] is True
+    assert report["verdict"]["priorities"], "the user still gets ranked actions"
+    assert any("council:" in e for e in report["errors"])
+
+
+@pytest.mark.asyncio
+async def test_scanner_verdict_is_graded_and_actionable(monkeypatch):
+    ev = _evidence()
+    verdict = council._scanner_verdict(ev, "models offline")
+    assert verdict["risk_score"] == ev.scores["risk_score"]
+    assert verdict["overall_risk"] in ("critical", "high", "medium", "low")
+    assert verdict["decision"] in ("ship", "fix-then-ship")
+    # compliance is a real mapping, not a placeholder (it may be empty for thin evidence)
+    assert isinstance(verdict["compliance"], list)
+    assert verdict["priorities"], "ranked actions must come from the scanner"
+    assert "models offline" in verdict["executive_summary"]

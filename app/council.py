@@ -15,8 +15,11 @@ from typing import Awaitable, Callable
 from pydantic import ValidationError
 
 from .config import (
+    COUNCIL_MODE,
     COUNCIL_ORDER,
     COUNCIL_SIZE,
+    LEAN_COUNCIL_SIZE,
+    LEAN_SAFEGUARD,
     LENSES,
     REVIEWER_ORDER,
     SAFEGUARD_ORDER,
@@ -24,6 +27,7 @@ from .config import (
 )
 from .providers import ProviderError, extract_json, llm
 from .schemas import ConsolidatedReview, LensReview, PeerFeedback, SafeguardResult, Verdict
+from .scanners import engine as scan_engine
 from .scanners.engine import ScanEvidence
 
 Emit = Callable[[dict], Awaitable[None]]
@@ -86,13 +90,14 @@ class CouncilReport:
     consensus: dict = field(default_factory=dict)
     coverage: dict = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
+    substitutions: list[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
             "roster": self.roster, "rejected": self.rejected, "passes": self.passes,
             "reviews": self.reviews, "peer": self.peer, "safeguard": self.safeguard,
             "verdict": self.verdict, "consensus": self.consensus, "coverage": self.coverage,
-            "errors": self.errors,
+            "errors": self.errors, "substitutions": self.substitutions,
         }
 
 
@@ -166,10 +171,11 @@ def reviewer_candidates(health: dict) -> list[ModelSpec]:
 async def resolve_roster(emit: Emit | None = None) -> tuple[list[ModelSpec], list[dict]]:
     health = await llm.health()
     council_cands = council_candidates(health)
+    want = LEAN_COUNCIL_SIZE if COUNCIL_MODE != "full" else COUNCIL_SIZE
     if emit:
         await emit({"type": "phase", "phase": "resolve", "status": "running",
                     "detail": "Probing council models for live availability."})
-    roster, rejected = await llm.resolve(council_cands, COUNCIL_SIZE)
+    roster, rejected = await llm.resolve(council_cands, want)
     if emit:
         await emit({"type": "phase", "phase": "resolve", "status": "done",
                     "detail": f"{len(roster)} live council models.",
@@ -199,6 +205,68 @@ def _lens_prompt(lens, brief: str) -> str:
         '"top_actions": ["..."], "governance_gaps": ["..."], "confidence": 0.0}\n\n'
         "<evidence>\n" + brief + "\n</evidence>"
     )
+
+
+def _combined_prompt(brief: str) -> str:
+    """One prompt covering every lens, so a model costs a single call instead of five."""
+    lens_block = "\n".join(
+        f"- {lens.name}: {lens.focus} (frameworks: {', '.join(lens.frameworks)})" for lens in LENSES
+    )
+    return (
+        "Assess the target across ALL of the lenses below in one pass. Cover each lens that the "
+        "evidence actually speaks to; do not pad. Rank findings by severity and deduplicate across lenses.\n\n"
+        f"LENSES:\n{lens_block}\n\n"
+        "JSON schema:\n"
+        '{"summary": "5-7 sentence review across every lens", "risk_rating": "critical|high|medium|low", '
+        '"findings": [{"title": "...", "severity": "critical|high|medium|low", "why": "...", '
+        '"evidence_ref": "which evidence item", "remediation": "concrete fix", "frameworks": ["EU AI Act Art.15"]}], '
+        '"strengths": ["..."], "top_actions": ["..."], "confidence": 0.0}\n\n'
+        "<evidence>\n" + brief + "\n</evidence>"
+    )
+
+
+async def _run_model_lean(spec: ModelSpec, brief: str, report: CouncilReport, emit: Emit) -> dict | None:
+    """A whole review in one call: every lens, one consolidated answer."""
+    await emit({"type": "pass", "status": "start", "model": spec.id, "model_label": spec.label,
+                "lens": "all", "lens_name": "All lenses"})
+    try:
+        raw, latency = await _ask_json(spec, SYSTEM_COUNCIL, _combined_prompt(brief), max_tokens=1600)
+        review = ConsolidatedReview(**raw).model_dump()
+    except (ProviderError, ValueError, ValidationError) as exc:
+        err = _clip(str(exc), 200)
+        report.errors.append(f"{spec.id}/combined: {err}")
+        report.passes.append({"model": spec.id, "lens": "all", "ok": False, "latency_ms": 0, "error": err})
+        await emit({"type": "pass", "status": "error", "model": spec.id, "model_label": spec.label,
+                    "lens": "all", "lens_name": "All lenses", "error": err})
+        return None
+
+    report.passes.append({"model": spec.id, "lens": "all", "ok": True, "latency_ms": latency, "error": ""})
+    review.update({"model": spec.id, "label": spec.label, "family": spec.family,
+                   "provider": spec.provider, "latency_ms": latency, "lens_passes": 1})
+    await emit({"type": "pass", "status": "done", "model": spec.id, "model_label": spec.label,
+                "lens": "all", "lens_name": "All lenses", "latency_ms": latency,
+                "risk_rating": review["risk_rating"], "findings": len(review["findings"]),
+                "verdict": _clip(review.get("summary", ""), 400)})
+    await emit({"type": "review", "model": spec.id, "model_label": spec.label,
+                "risk_rating": review["risk_rating"], "summary": _clip(review.get("summary", ""), 900),
+                "findings": review["findings"], "top_actions": review["top_actions"],
+                "confidence": review["confidence"]})
+    return review
+
+
+async def _run_with_fallback(spec: ModelSpec, spares: list[ModelSpec], brief: str,
+                             report: CouncilReport, emit: Emit, lean: bool) -> dict | None:
+    """Try the chosen model, then any spare, so one dead model never sinks the panel."""
+    for attempt, candidate in enumerate([spec] + spares):
+        if attempt:
+            report.substitutions.append({"from": spec.id, "to": candidate.id})
+            await emit({"type": "phase", "phase": "council", "status": "running",
+                        "detail": f"{spec.label} unavailable; substituting {candidate.label}."})
+        review = (await _run_model_lean(candidate, brief, report, emit)) if lean else (
+            await _run_model(candidate, brief, report, emit))
+        if review:
+            return review
+    return None
 
 
 async def _run_model(spec: ModelSpec, brief: str, report: CouncilReport, emit: Emit) -> dict | None:
@@ -266,7 +334,38 @@ async def _run_model(spec: ModelSpec, brief: str, report: CouncilReport, emit: E
         return review
 
 
-async def run_council(ev: ScanEvidence, emit: Emit, *, enable_peer: bool = True, enable_safeguard: bool = True) -> dict:
+def _scanner_verdict(ev: ScanEvidence, reason: str) -> dict:
+    """A complete, usable verdict from the deterministic scanner alone.
+
+    Reached when no model could answer. The assessment still ships: graded posture,
+    ranked actions and compliance mapping all come from evidence we already hold, so
+    the user is never left with "assessment failed" and nothing to act on.
+    """
+    scores = ev.scores or {}
+    risk = float(scores.get("risk_score", 0) or 0)
+    overall = ("critical" if risk >= 85 else "high" if risk >= 60
+               else "medium" if risk >= 30 else "low")
+    return {
+        "headline": f"Automated posture: grade {scores.get('grade', '?')} (risk {round(risk)})",
+        "executive_summary": (
+            "Every AI model was unreachable for this run, so this verdict is the deterministic "
+            "scanner result rather than a synthesised one. The graded posture, ranked priorities "
+            "and compliance mapping below are measured from the target itself and remain valid. "
+            f"Re-run later for the multi-model review. ({reason})"
+        ),
+        "overall_risk": overall,
+        "risk_score": risk,
+        "decision": "fix-then-ship" if risk >= 30 else "ship",
+        "priorities": scan_engine.build_priorities(ev.findings),
+        "compliance": scan_engine.build_compliance(ev.findings),
+        "safeguards": [],
+        "confidence": 0.55,
+        "degraded": True,
+        "scanner_only": True,
+    }
+
+
+async def _run_council(ev: ScanEvidence, emit: Emit, *, enable_peer: bool = True, enable_safeguard: bool = True) -> dict:
     report = CouncilReport()
     brief = evidence_brief(ev)
 
@@ -275,29 +374,41 @@ async def run_council(ev: ScanEvidence, emit: Emit, *, enable_peer: bool = True,
     report.rejected = rejected
     await emit({"type": "council", "models": report.roster, "rejected": rejected})
     if not roster:
-        report.verdict = {
-            "headline": "No language models were reachable",
-            "executive_summary": "The automated scanner completed, but no council model could be reached, so no AI review "
-                                 "was produced. This is reported as-is rather than simulated.",
-            "overall_risk": ev.scores.get("grade") == "F" and "critical" or "medium",
-            "risk_score": float(ev.scores.get("risk_score", 50)),
-            "decision": "Fix model access, then re-run the council.",
-            "priorities": [], "compliance": [], "safeguards": [], "confidence": 0.0,
-            "unavailable": True,
-        }
+        report.verdict = _scanner_verdict(ev, "no council model was reachable")
+        report.coverage.update({"models_attempted": 0, "models_reviewed": 0, "scanner_only": True})
         await emit({"type": "verdict", "verdict": report.verdict})
         return report.to_dict()
 
     await emit({"type": "phase", "phase": "council", "status": "running",
                 "detail": f"{len(roster)} models x {len(LENSES)} passes."})
-    tasks = [_run_model(spec, brief, report, emit) for spec in roster]
+    lean = COUNCIL_MODE != "full"
+    if lean:
+        health_now = await llm.health()
+        seated = {spec.id for spec in roster}
+        spares_pool = [m for m in council_candidates(health_now) if m.id not in seated]
+        tasks = [
+            _run_with_fallback(spec, spares_pool[index * 2: index * 2 + 2], brief, report, emit, True)
+            for index, spec in enumerate(roster)
+        ]
+    else:
+        tasks = [_run_model(spec, brief, report, emit) for spec in roster]
     reviews = [r for r in await asyncio.gather(*tasks) if r]
     report.reviews = reviews
     await emit({"type": "phase", "phase": "council", "status": "done",
                 "detail": f"{len(reviews)} consolidated reviews from {len(roster)} models."})
 
+    # Every model failed, substitutions included: ship the scanner verdict, not an error.
+    if not reviews:
+        report.consensus = _consensus([], ev)
+        report.verdict = _scanner_verdict(ev, "every council model failed")
+        report.coverage.update({"models_attempted": len(roster), "models_reviewed": 0,
+                                "scanner_only": True, "substitutions": len(report.substitutions)})
+        await emit({"type": "consensus", **report.consensus})
+        await emit({"type": "verdict", "verdict": report.verdict})
+        return report.to_dict()
+
     # ---- Peer review layer (different provider when available)
-    if enable_peer and reviews:
+    if enable_peer and reviews and COUNCIL_MODE == "full":
         await emit({"type": "phase", "phase": "peer", "status": "running", "detail": "Peer reviewers auditing the council."})
         health = await llm.health()
         reviewers, _ = await llm.resolve(reviewer_candidates(health), 2)
@@ -344,7 +455,7 @@ async def run_council(ev: ScanEvidence, emit: Emit, *, enable_peer: bool = True,
         await emit({"type": "phase", "phase": "peer", "status": "done", "detail": f"{len(peer_out)} peer audits."})
 
     # ---- Safeguard agent
-    if enable_safeguard and reviews:
+    if enable_safeguard and reviews and (COUNCIL_MODE == "full" or LEAN_SAFEGUARD):
         await emit({"type": "phase", "phase": "safeguard", "status": "running", "detail": "Adversarial safeguard pass."})
         payload = json.dumps({"reviews": [{"model": r.get("label"), "summary": _clip(r.get("summary", ""), 600),
                                            "findings": r.get("findings", [])[:8]} for r in reviews],
@@ -416,9 +527,36 @@ async def run_council(ev: ScanEvidence, emit: Emit, *, enable_peer: bool = True,
         "lens_passes_total": len(report.passes),
         "peer_reviewers": len(report.peer),
         "safeguard": bool(report.safeguard),
+        "mode": COUNCIL_MODE,
+        "substitutions": len(report.substitutions),
     })
     await emit({"type": "phase", "phase": "synthesis", "status": "done", "detail": "Verdict ready."})
     return report.to_dict()
+
+
+async def run_council(ev: ScanEvidence, emit: Emit, *, enable_peer: bool = True,
+                      enable_safeguard: bool = True) -> dict:
+    """Assess without ever handing the user a dead end.
+
+    A model outage, a rate limit or an unexpected bug inside the council degrades the
+    report to the deterministic scanner verdict. It never aborts the assessment.
+    """
+    try:
+        return await _run_council(ev, emit, enable_peer=enable_peer,
+                                  enable_safeguard=enable_safeguard)
+    except Exception as exc:  # noqa: BLE001 - a council crash must not fail the assessment
+        reason = f"{type(exc).__name__}: {exc}"[:300]
+        report = CouncilReport()
+        report.errors.append(f"council: {reason}")
+        report.consensus = _consensus([], ev)
+        report.verdict = _scanner_verdict(ev, "the council failed unexpectedly")
+        report.coverage.update({"models_attempted": 0, "models_reviewed": 0,
+                                "scanner_only": True, "council_error": reason})
+        try:
+            await emit({"type": "verdict", "verdict": report.verdict})
+        except Exception:  # noqa: BLE001 - the client may already be gone
+            pass
+        return report.to_dict()
 
 
 def _pick_chief(roster: list[ModelSpec]) -> ModelSpec:

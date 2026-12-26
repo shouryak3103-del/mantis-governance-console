@@ -164,6 +164,15 @@ PROTECTED_TLDS = frozenset({"gov", "mil", "int"})
 MAX_PASSES = 5
 COUNCIL_SIZE = 5
 
+# Assessment effort. "lean" (the default) asks each council model for one combined
+# review covering every lens, then synthesises: about 5 model calls per assessment.
+# "full" runs the original 5-lens x 5-model panel with peer review and a separate
+# safeguard agent, which costs roughly 35 calls and burns free-tier quota fast.
+COUNCIL_MODE = (os.environ.get("MANTIS_COUNCIL_MODE", "lean").strip().lower() or "lean")
+LEAN_COUNCIL_SIZE = int(os.environ.get("MANTIS_COUNCIL_SIZE", "3"))
+# In lean mode the safeguard pass is folded into synthesis unless explicitly enabled.
+LEAN_SAFEGUARD = os.environ.get("MANTIS_LEAN_SAFEGUARD", "0").strip() not in ("0", "", "false", "False")
+
 SCAN_TIMEOUT = float(os.environ.get("MANTIS_SCAN_TIMEOUT", "12"))
 HTTP_TIMEOUT = float(os.environ.get("MANTIS_HTTP_TIMEOUT", "10"))
 MAX_CONCURRENT_LLM = int(os.environ.get("MANTIS_MAX_CONCURRENT_LLM", "6"))

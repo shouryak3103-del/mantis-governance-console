@@ -358,6 +358,30 @@ async def audit_log(limit: int = 50, user: dict = Depends(auth.require_user)):
     return {"audit": store.recent_audit(user["email"], max(1, min(limit, 200)))}
 
 
+def _deterministic_report(ev, note: str) -> dict:
+    """A complete report built only from the scanner.
+
+    Used for fast mode and as the safety net when the council cannot produce one, so an
+    assessment always ends with graded posture, ranked actions and compliance mapping.
+    """
+    scores = ev.scores or {}
+    risk = float(scores.get("risk_score", 0) or 0)
+    return {
+        "verdict": {
+            "headline": f"Automated posture: grade {scores.get('grade', '?')}",
+            "executive_summary": note,
+            "overall_risk": ("critical" if risk >= 85 else "high" if risk >= 60
+                             else "medium" if risk >= 30 else "low"),
+            "risk_score": risk,
+            "decision": "review",
+            "priorities": engine.build_priorities(ev.findings),
+            "compliance": engine.build_compliance(ev.findings),
+            "safeguards": [], "confidence": 0.6,
+            "scanner_only": True, "degraded": True,
+        }
+    }
+
+
 @app.post("/api/scan")
 async def scan(req: ScanRequest, request: Request, user: dict = Depends(auth.require_user)):
     host, error = engine.validate_target(req.target)
@@ -388,28 +412,16 @@ async def scan(req: ScanRequest, request: Request, user: dict = Depends(auth.req
                 await emit({"type": "phase", "phase": "queue", "status": "running",
                             "detail": "Waiting for a free assessment slot."})
             async with _scan_slots:
+                ev = None
                 try:
                     await emit({"type": "phase", "phase": "scan", "status": "running",
                                 "detail": f"Running live checks against {host}."})
                     ev = await engine.scan(host)
                     await emit({"type": "scan", "evidence": ev.to_dict()})
                     if req.depth == "fast":
-                        report = {"verdict": {
-                            "headline": f"Automated posture: grade {ev.scores.get('grade')}",
-                            "executive_summary": "Fast mode ran the deterministic scanner only. "
-                                                 "Switch to full depth for the multi-model council.",
-                            "overall_risk": (
-                                "critical" if ev.scores.get("risk_score", 0) >= 85
-                                else "high" if ev.scores.get("risk_score", 0) >= 60
-                                else "medium" if ev.scores.get("risk_score", 0) >= 30
-                                else "low"
-                            ),
-                            "risk_score": ev.scores.get("risk_score", 0), "decision": "review",
-                            "priorities": engine.build_priorities(ev.findings),
-                            "compliance": engine.build_compliance(ev.findings),
-                            "safeguards": [], "confidence": 0.6,
-                            "scanner_only": True,
-                        }}
+                        report = _deterministic_report(
+                            ev, "Fast mode ran the deterministic scanner only. "
+                                "Switch to full depth for the multi-model council.")
                     else:
                         report = await run_council(ev, emit)
                     payload = {
@@ -430,8 +442,29 @@ async def scan(req: ScanRequest, request: Request, user: dict = Depends(auth.req
                     await emit({"type": "error", "message": str(exc)})
                     await emit({"type": "done"})
                 except Exception as exc:  # noqa: BLE001 - report the failure honestly
-                    store.audit(actor, "scan_error", target=host, detail=f"{type(exc).__name__}: {exc}"[:400])
-                    await emit({"type": "error", "message": f"{type(exc).__name__}: {exc}"})
+                    detail = f"{type(exc).__name__}: {exc}"[:400]
+                    store.audit(actor, "scan_error", target=host, detail=detail)
+                    # If the live scan already produced evidence, an assessment is still
+                    # possible: fall back to the deterministic report and save it.
+                    if ev is not None:
+                        try:
+                            report = _deterministic_report(
+                                ev, "The multi-model council could not complete, so this report "
+                                    "is the deterministic scanner result. The graded posture and "
+                                    "priorities below are measured, not simulated.")
+                            payload = {
+                                "host": host, "company": req.company, "created_at": time.time(),
+                                "evidence": ev.to_dict(), "council": report, "scores": ev.scores,
+                                "degraded": True, "degraded_reason": detail,
+                            }
+                            scan_id = store.save_scan(user["id"], host, req.company, payload)
+                            await emit({"type": "verdict", "verdict": report["verdict"]})
+                            await emit({"type": "saved", "scan_id": scan_id, "degraded": True})
+                            await emit({"type": "done"})
+                            return
+                        except Exception as inner:  # noqa: BLE001
+                            detail = f"{detail}; fallback failed: {inner}"
+                    await emit({"type": "error", "message": detail})
                     await emit({"type": "done"})
                 finally:
                     await queue.put(None)
