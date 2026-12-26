@@ -117,6 +117,40 @@ def _split_statements(sql: str) -> list[str]:
     return [part.strip() for part in sql.split(";") if part.strip()]
 
 
+def _ssl_context(sslmode: str) -> ssl.SSLContext | None:
+    """TLS for the database link, following libpq's ``sslmode`` semantics.
+
+    This matters: ``require`` means *encrypt without verifying the certificate*, which
+    is what every hosted Postgres connection string assumes. Treating ``require`` as
+    verification (as an earlier version did) fails against Supabase's pooler, whose
+    chain does not validate against the runtime's CA store.
+
+    - ``disable``            plaintext, no TLS
+    - ``require``/``prefer``/``allow``  encrypted, certificate not verified
+    - ``verify-ca``          encrypted, chain verified
+    - ``verify-full``        encrypted, chain verified and hostname matched
+    """
+    if sslmode == "disable":
+        return None
+
+    if sslmode in ("verify-ca", "verify-full"):
+        try:
+            import certifi
+
+            context = ssl.create_default_context(cafile=certifi.where())
+        except Exception:
+            context = ssl.create_default_context()
+        if sslmode == "verify-ca":
+            context.check_hostname = False
+        return context
+
+    # require / prefer / allow: encrypt, do not verify (libpq behaviour).
+    context = ssl.create_default_context()
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    return context
+
+
 def _postgres_kwargs(url: str) -> dict:
     parsed = urlparse(url)
     query = parse_qs(parsed.query)
@@ -131,12 +165,8 @@ def _postgres_kwargs(url: str) -> dict:
         "timeout": 15,
     }
 
-    if sslmode != "disable":
-        # Verified TLS by default; "require" without a CA bundle still encrypts.
-        context = ssl.create_default_context()
-        if sslmode in ("prefer", "allow"):
-            context.check_hostname = False
-            context.verify_mode = ssl.CERT_NONE
+    context = _ssl_context(sslmode)
+    if context is not None:
         kwargs["ssl_context"] = context
     return kwargs
 
