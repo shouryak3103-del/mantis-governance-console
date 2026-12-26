@@ -380,7 +380,8 @@ async def _run_council(ev: ScanEvidence, emit: Emit, *, enable_peer: bool = True
         return report.to_dict()
 
     await emit({"type": "phase", "phase": "council", "status": "running",
-                "detail": f"{len(roster)} models x {len(LENSES)} passes."})
+                "detail": (f"{len(roster)} models x {len(LENSES)} passes." if COUNCIL_MODE == "full"
+                           else f"{len(roster)} models, one combined review each.")})
     lean = COUNCIL_MODE != "full"
     if lean:
         health_now = await llm.health()
